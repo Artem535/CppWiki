@@ -172,6 +172,7 @@ void Page::BuildUi() {
                                     context_.settings.AiInlineSuggestionsEnabled());
   editor_bridge_->SetAiTransportConfig(context_.settings.BackendEnabled(),
                                        context_.settings.BackendBaseUrl(), QString{});
+  editor_bridge_->SetLocalAiProvider(context_.settings.AiBaseUrl(), context_.settings.AiModel());
   auto* ai_api_key_store =
       new auth::AiApiKeyStore(ToQString(constants::kApplicationName), editor_bridge_);
   editor_bridge_->SetAiApiKeyStore(ai_api_key_store);
