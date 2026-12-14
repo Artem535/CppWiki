@@ -246,3 +246,46 @@ closing the gap that caused responses to arrive successfully but never surface i
   self-hosted or alternative provider that doesn't support function-calling in that exact
   shape would need either a translation layer or would only work in plain-text mode (rewrite/
   autocomplete would then silently fail to surface responses again, same as before this fix).
+
+---
+
+== Addendum (2026-12-14) — Configurable OpenAI-compatible Local Provider
+
+=== Context
+
+The local-key fallback introduced above still hardcoded the provider endpoint to
+`https://api.openai.com/v1/chat/completions` in `EditorBridge::StartLocalKeyAiRequest()` and did
+not send a `model` field at all. Users of self-hosted or gateway OpenAI-compatible providers
+(Ollama, LM Studio, OpenRouter, corporate proxies) had no way to point the desktop app at their
+own endpoint, so the local-key path was effectively OpenAI-only.
+
+=== Decision
+
+* Settings > AI exposes an *AI provider URL* and an *AI model* next to the local API key,
+  visible only when no backend is configured. Both are persisted in `ProgramSettings`
+  (`ai/baseUrl` and `ai/model`) and included in settings export/import; the API key stays in
+  the OS keychain.
+* The provider URL is an OpenAI-compatible base URL (for example `https://api.openai.com/v1` or
+  `http://127.0.0.1:11434/v1`) or an already complete `/chat/completions` endpoint. Resolution
+  to the full endpoint lives in `src/core/ai_endpoint.h`: a host-only base URL gets the
+  conventional `/v1` prefix, a trailing slash is ignored, and an empty value falls back to
+  `constants::kAiDefaultBaseUrl`.
+* Local-key requests now carry `model`, falling back to `constants::kAiDefaultModel` when the
+  setting is empty. The server-mediated path is unchanged: its endpoint and model still come
+  from `config/server.yaml`.
+
+=== Consequences
+
+==== Positive
+
+* Serverless installs can use any OpenAI-compatible provider without a backend, instead of only
+  the hardcoded OpenAI endpoint.
+* The ADR-012 trust boundary is unchanged: the call still originates in C++, and the JS editor
+  gains no network egress path.
+
+==== Negative
+
+* Provider configuration now lives in two places: local settings for the local-key path and
+  `config/server.yaml` for the server-mediated path.
+* URL validity is checked only when a request is made; the settings dialog offers no connection
+  test, so a typo surfaces as an AI request failure.

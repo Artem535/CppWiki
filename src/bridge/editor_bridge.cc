@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "auth/ai_api_key_store.h"
+#include "core/ai_endpoint.h"
 #include "core/constants.h"
 #include "core/qt_string.h"
 #include "core/uuid.h"
@@ -2244,6 +2245,11 @@ void QEditorBridge::SetAiTransportConfig(bool backend_enabled, QString backend_b
   ai_backend_access_token_ = std::move(backend_access_token);
 }
 
+void QEditorBridge::SetLocalAiProvider(QString base_url, QString model) {
+  ai_local_base_url_ = std::move(base_url);
+  ai_local_model_ = std::move(model);
+}
+
 void QEditorBridge::SetAiApiKeyStore(auth::AiApiKeyStore* key_store) {
   ai_api_key_store_ = key_store;
 }
@@ -2323,7 +2329,20 @@ void QEditorBridge::StartLocalKeyAiRequest(const QString& request_id, const QStr
         QObject::disconnect(*loaded_connection);
         QObject::disconnect(*missing_connection);
 
+        const auto chat_completions_url = ai::ChatCompletionsUrl(ai_local_base_url_);
+        if (chat_completions_url.isEmpty()) {
+          emit aiRequestFailed(
+              request_id,
+              QStringLiteral("Invalid AI provider URL \"%1\". Configure an OpenAI-compatible "
+                             "URL in Settings > AI.")
+                  .arg(ai_local_base_url_));
+          return;
+        }
+
         QJsonObject body;
+        body.insert(QStringLiteral("model"), ai_local_model_.trimmed().isEmpty()
+                                                 ? ToQString(constants::kAiDefaultModel)
+                                                 : ai_local_model_.trimmed());
         QJsonArray messages;
         QJsonObject message;
         message.insert(QStringLiteral("role"), QStringLiteral("user"));
@@ -2361,8 +2380,8 @@ void QEditorBridge::StartLocalKeyAiRequest(const QString& request_id, const QStr
           body.insert(QStringLiteral("tool_choice"), tool_choice);
         }
 
-        const QUrl url(QStringLiteral("https://api.openai.com/v1/chat/completions"));
-        CallProviderAndRelay(request_id, url, QJsonDocument(body).toJson(QJsonDocument::Compact),
+        CallProviderAndRelay(request_id, QUrl(chat_completions_url),
+                             QJsonDocument(body).toJson(QJsonDocument::Compact),
                              QStringLiteral("Bearer ") + api_key, tool_name);
       });
 

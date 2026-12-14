@@ -104,6 +104,10 @@ inline constexpr std::string_view kSettingsAiAutocompleteEnabledKey = "ai/autoco
 // (or vice versa).
 inline constexpr std::string_view kSettingsAiInlineSuggestionsEnabledKey =
     "ai/inlineSuggestionsEnabled";
+// Local-key fallback provider configuration (ADR-012 addendum): OpenAI-compatible base URL and
+// model name. Empty values fall back to kAiDefaultBaseUrl / kAiDefaultModel at request time.
+inline constexpr std::string_view kSettingsAiBaseUrlKey = "ai/baseUrl";
+inline constexpr std::string_view kSettingsAiModelKey = "ai/model";
 inline constexpr std::string_view kSettingsAccentColorKey = "appearance/accentColor";
 inline constexpr std::string_view kDefaultAccentColorKey = "blue";
 
@@ -125,6 +129,9 @@ inline constexpr std::string_view kAuthTokenStoreEntryKey = "desktop-auth-sessio
 // rather than deployment-specific config (endpoint/key/timeout, which do live in
 // config/server.yaml) — edit these directly to change the AI features' behavior.
 inline constexpr std::string_view kAiDefaultModel = "gpt-4o-mini";
+// OpenAI-compatible provider base URL used by the local-key path when no custom
+// endpoint is configured (see core/ai_endpoint.h for how it is resolved).
+inline constexpr std::string_view kAiDefaultBaseUrl = "https://api.openai.com/v1";
 
 // System prompt for the "rewrite"/"improve selection" AI toolbar action (default mode
 // when AiChatRequestDto::mode is unset).

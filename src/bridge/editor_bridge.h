@@ -61,6 +61,10 @@ class QEditorBridge final : public QObject {
   // (never both, never a direct-fetch path from JS).
   void SetAiTransportConfig(bool backend_enabled, QString backend_base_url,
                             QString backend_access_token);
+  // Local-key fallback provider configuration (ADR-012 addendum): an OpenAI-compatible base URL
+  // (or a full /chat/completions endpoint) and the model name used for direct provider calls.
+  // Empty values fall back to constants::kAiDefaultBaseUrl / kAiDefaultModel.
+  void SetLocalAiProvider(QString base_url, QString model);
   void SetAiApiKeyStore(auth::AiApiKeyStore* key_store);
   // Mirrors ProgramSettings::AiFeaturesEnabled()/AiAutocompleteEnabled()/
   // AiInlineSuggestionsEnabled(); the JS side reads these from getBridgeInfo()
@@ -265,6 +269,8 @@ class QEditorBridge final : public QObject {
   bool ai_backend_enabled_ = false;
   QString ai_backend_base_url_;
   QString ai_backend_access_token_;
+  QString ai_local_base_url_;
+  QString ai_local_model_;
   auth::AiApiKeyStore* ai_api_key_store_ = nullptr;
   QNetworkAccessManager* network_manager_ = nullptr;
   bool ai_features_enabled_ = false;
