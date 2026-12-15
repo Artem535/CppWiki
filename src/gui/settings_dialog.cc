@@ -3,6 +3,7 @@
 #include <QAction>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QFile>
@@ -469,6 +470,13 @@ void SettingsDialog::AcceptAndSave() {
   } else {
     ai_api_key_store_->Save(api_key);
   }
+  // QKeychain jobs are asynchronous and parented to the store. The dialog is destroyed as
+  // soon as it is accepted, taking a dialog-owned store (and its in-flight write job) with
+  // it, so the key used to be silently lost. Hand the store to the dialog's parent (the main
+  // window, or the application) so the write/delete completes.
+  auto* store = ai_api_key_store_.release();
+  store->setParent(parentWidget() != nullptr ? static_cast<QObject*>(parentWidget())
+                                             : QCoreApplication::instance());
   accept();
 }
 
