@@ -108,6 +108,9 @@ inline constexpr std::string_view kSettingsAiInlineSuggestionsEnabledKey =
 // model name. Empty values fall back to kAiDefaultBaseUrl / kAiDefaultModel at request time.
 inline constexpr std::string_view kSettingsAiBaseUrlKey = "ai/baseUrl";
 inline constexpr std::string_view kSettingsAiModelKey = "ai/model";
+// Local-key request option: send {"thinking": {"type": "disabled"}} (DeepSeek
+// enables thinking mode by default; see ADR-012 local-key addendum).
+inline constexpr std::string_view kSettingsAiDisableThinkingKey = "ai/disableThinking";
 inline constexpr std::string_view kSettingsAccentColorKey = "appearance/accentColor";
 inline constexpr std::string_view kDefaultAccentColorKey = "blue";
 

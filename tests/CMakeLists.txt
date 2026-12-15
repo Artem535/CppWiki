@@ -174,6 +174,28 @@ add_test(
   COMMAND cppwiki_ai_endpoint_tests
 )
 
+add_executable(cppwiki_ai_request_tests
+  core/ai_request_test.cc
+)
+
+target_include_directories(cppwiki_ai_request_tests
+  PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(cppwiki_ai_request_tests
+  PRIVATE
+    Qt6::Core
+    spdlog::spdlog
+)
+
+cppwiki_apply_common_options(cppwiki_ai_request_tests)
+
+add_test(
+  NAME cppwiki_ai_request_tests
+  COMMAND cppwiki_ai_request_tests
+)
+
 add_executable(cppwiki_local_document_repository_tests
   storage/local_document_repository_test.cc
   ${CMAKE_SOURCE_DIR}/src/document/block_note_snapshot.h

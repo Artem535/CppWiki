@@ -40,6 +40,7 @@
 
 #include "auth/ai_api_key_store.h"
 #include "core/ai_endpoint.h"
+#include "core/ai_request.h"
 #include "core/constants.h"
 #include "core/qt_string.h"
 #include "core/uuid.h"
@@ -2245,9 +2246,10 @@ void QEditorBridge::SetAiTransportConfig(bool backend_enabled, QString backend_b
   ai_backend_access_token_ = std::move(backend_access_token);
 }
 
-void QEditorBridge::SetLocalAiProvider(QString base_url, QString model) {
+void QEditorBridge::SetLocalAiProvider(QString base_url, QString model, bool disable_thinking) {
   ai_local_base_url_ = std::move(base_url);
   ai_local_model_ = std::move(model);
+  ai_local_disable_thinking_ = disable_thinking;
 }
 
 void QEditorBridge::SetAiApiKeyStore(auth::AiApiKeyStore* key_store) {
@@ -2339,47 +2341,15 @@ void QEditorBridge::StartLocalKeyAiRequest(const QString& request_id, const QStr
           return;
         }
 
-        QJsonObject body;
-        body.insert(QStringLiteral("model"), ai_local_model_.trimmed().isEmpty()
-                                                 ? ToQString(constants::kAiDefaultModel)
-                                                 : ai_local_model_.trimmed());
-        QJsonArray messages;
-        QJsonObject message;
-        message.insert(QStringLiteral("role"), QStringLiteral("user"));
-        message.insert(QStringLiteral("content"), mode + QStringLiteral(": ") + context_text +
-                                                      QStringLiteral("\n\n") + prompt);
-        messages.append(message);
-        body.insert(QStringLiteral("messages"), messages);
-
-        if (!tool_name.isEmpty() && !tool_schema_json.isEmpty()) {
-          // Build an OpenAI-compatible tool-calling request instead of a
-          // plain completion: the provider must reply with structured
-          // arguments matching `tool_schema_json` rather than prose (see
-          // issue #65 — xl-ai ignores plain text responses entirely).
-          QJsonParseError schema_parse_error{};
-          const auto schema_document =
-              QJsonDocument::fromJson(tool_schema_json.toUtf8(), &schema_parse_error);
-
-          QJsonObject function_def;
-          function_def.insert(QStringLiteral("name"), tool_name);
-          function_def.insert(QStringLiteral("parameters"),
-                              schema_parse_error.error == QJsonParseError::NoError
-                                  ? schema_document.object()
-                                  : QJsonObject{});
-
-          QJsonObject tool_def;
-          tool_def.insert(QStringLiteral("type"), QStringLiteral("function"));
-          tool_def.insert(QStringLiteral("function"), function_def);
-          body.insert(QStringLiteral("tools"), QJsonArray{tool_def});
-
-          QJsonObject tool_choice_function;
-          tool_choice_function.insert(QStringLiteral("name"), tool_name);
-          QJsonObject tool_choice;
-          tool_choice.insert(QStringLiteral("type"), QStringLiteral("function"));
-          tool_choice.insert(QStringLiteral("function"), tool_choice_function);
-          body.insert(QStringLiteral("tool_choice"), tool_choice);
-        }
-
+        const auto body = ai::BuildLocalAiChatRequestBody(ai::LocalAiChatRequestOptions{
+            .prompt = prompt,
+            .context_text = context_text,
+            .mode = mode,
+            .tool_name = tool_name,
+            .tool_schema_json = tool_schema_json,
+            .model = ai_local_model_,
+            .disable_thinking = ai_local_disable_thinking_,
+        });
         CallProviderAndRelay(request_id, QUrl(chat_completions_url),
                              QJsonDocument(body).toJson(QJsonDocument::Compact),
                              QStringLiteral("Bearer ") + api_key, tool_name);

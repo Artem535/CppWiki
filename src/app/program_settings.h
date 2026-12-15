@@ -18,7 +18,8 @@ class ProgramSettings final {
                   QString demo_collaboration_user_id, bool sync_enabled,
                   int application_font_point_size, bool ai_features_enabled,
                   bool ai_autocomplete_enabled, bool ai_inline_suggestions_enabled,
-                  QString ai_base_url, QString ai_model, QString accent_color_key);
+                  QString ai_base_url, QString ai_model, bool ai_disable_thinking,
+                  QString accent_color_key);
 
   [[nodiscard]] static auto FromDefaults() -> ProgramSettings;
   [[nodiscard]] static auto FromSettings(const QSettings& settings) -> ProgramSettings;
@@ -64,6 +65,10 @@ class ProgramSettings final {
   // when no backend is configured. Empty means "use the OpenAI defaults".
   [[nodiscard]] auto AiBaseUrl() const -> const QString&;
   [[nodiscard]] auto AiModel() const -> const QString&;
+  // When true, local-key requests send {"thinking": {"type": "disabled"}} so
+  // providers that enable thinking by default (DeepSeek) return fast,
+  // non-thinking answers.
+  [[nodiscard]] auto AiDisableThinking() const -> bool;
   // Persistence key for the ADR-016 accent-color preset ("blue"/"violet"/"orange"/"green"); use
   // AccentColorFromKey() (see app/accent_color.h) to resolve it to an AccentColor.
   [[nodiscard]] auto AccentColorKey() const -> const QString&;
@@ -91,6 +96,7 @@ class ProgramSettings final {
   bool ai_inline_suggestions_enabled_;
   QString ai_base_url_;
   QString ai_model_;
+  bool ai_disable_thinking_;
   QString accent_color_key_;
 };
 

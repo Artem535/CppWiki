@@ -289,3 +289,41 @@ own endpoint, so the local-key path was effectively OpenAI-only.
   `config/server.yaml` for the server-mediated path.
 * URL validity is checked only when a request is made; the settings dialog offers no connection
   test, so a typo surfaces as an AI request failure.
+
+---
+
+== Addendum (2026-12-15) — Disable Model Thinking for the Local Provider
+
+=== Context
+
+DeepSeek's API enables thinking mode (chain-of-thought) by default: the model first emits
+`reasoning_content` before the final `content`. That makes AI actions slower and, with the
+existing non-streaming local provider path, can leave the final text empty when the model only
+returns reasoning. DeepSeek's OpenAI-format Chat Completions endpoint turns thinking off with
+the request parameter `{"thinking": {"type": "disabled"}}` (see DeepSeek "Thinking Mode" docs).
+
+=== Decision
+
+* Settings > AI has a *Disable model thinking* checkbox, persisted in `ProgramSettings`
+  (`ai/disableThinking`) and included in settings export/import. It is shown together with the
+  other local-provider fields (when no backend is configured).
+* When enabled, local-key requests include `{"thinking": {"type": "disabled"}}`; when off, the
+  request body is unchanged. The parameter is opt-in so providers that reject unknown request
+  fields keep working.
+* The request body construction lives in `core/ai_request.h` so the presence of the thinking
+  parameter (and the tool-calling shape) is unit-tested without network or keychain access.
+
+=== Consequences
+
+==== Positive
+
+* DeepSeek and similarly-configured providers can answer without the reasoning phase, which
+  also avoids the reasoning-only/empty-response failure mode.
+* Provider-specific request fields stay out of the generic path by default.
+
+==== Negative
+
+* The option is provider-specific in effect: a user who enables it against a provider that
+  rejects unknown fields will get an error from that provider.
+* The server-mediated path (provider configured in `config/server.yaml`) does not read this
+  desktop setting.
