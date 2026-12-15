@@ -21,12 +21,27 @@ namespace {
 // platform (AppImage, Windows installer, macOS .app/Contents/MacOS) -- unlike
 // CPPWIKI_EDITOR_DIST_DIR below, which is an absolute path into the build machine's own source tree
 // and can never resolve on an end user's machine.
-auto ResolveDefaultEditorDistDirectory() -> QString {
+// Resolution order for the editor bundle:
+// 1. the bundle packaged next to the executable (AppImage/installer/.app) -- always preferred,
+//    because a value persisted by an older dev run must not shadow the bundle shipped with a
+//    packaged build;
+// 2. an explicitly configured directory from QSettings, but only if it actually contains an
+//    index.html (a stale path left over from a deleted worktree is ignored);
+// 3. the compile-time source-tree path for development builds.
+auto ResolveEditorDistDirectory(const QSettings& settings) -> QString {
   const auto packaged_candidate =
       QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("editor-dist"));
-  if (QFileInfo(packaged_candidate).exists()) {
+  if (QFileInfo(QDir(packaged_candidate).filePath(QStringLiteral("index.html"))).isFile()) {
     return packaged_candidate;
   }
+
+  const auto configured =
+      settings.value(ToQString(constants::kSettingsEditorDistDirectoryKey)).toString().trimmed();
+  if (!configured.isEmpty() &&
+      QFileInfo(QDir(configured).filePath(QStringLiteral("index.html"))).isFile()) {
+    return configured;
+  }
+
   return QStringLiteral(CPPWIKI_EDITOR_DIST_DIR);
 }
 
@@ -113,8 +128,7 @@ auto ProgramSettings::FromSettings(const QSettings& settings) -> ProgramSettings
   const auto database_directory = SettingsValueOrDefault(
       settings, constants::kSettingsDatabaseDirectoryKey, default_database_directory);
 
-  const auto editor_dist_directory = SettingsValueOrDefault(
-      settings, constants::kSettingsEditorDistDirectoryKey, ResolveDefaultEditorDistDirectory());
+  const auto editor_dist_directory = ResolveEditorDistDirectory(settings);
 
   const auto backend_base_url = SettingsValueOrDefault(
       settings, constants::kSettingsBackendBaseUrlKey, DefaultBackendBaseUrl());

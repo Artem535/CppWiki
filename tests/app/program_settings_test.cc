@@ -3,6 +3,8 @@
 #include <spdlog/spdlog.h>
 
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <cstdlib>
@@ -115,8 +117,12 @@ auto TestSettingsOverrides() -> void {
           "app data directory should be read from QSettings");
   Require(program_settings.DatabaseDirectory() == database_directory,
           "database directory should be read from QSettings");
-  Require(program_settings.EditorDistDirectory() == editor_dist_directory,
-          "editor dist directory should be read from QSettings");
+  // A persisted editorDistDirectory is only a fallback for development builds; a stale/unusable
+  // path (this one does not contain index.html) must not shadow the resolved default.
+  Require(program_settings.EditorDistDirectory() != editor_dist_directory,
+          "an unusable persisted editor dist directory should be ignored");
+  Require(program_settings.EditorDistDirectory().endsWith(QStringLiteral("frontend/editor/dist")),
+          "editor dist directory should resolve to the source-tree bundle");
   Require(program_settings.BackendBaseUrl() == backend_base_url,
           "backend base url should be read from QSettings");
   Require(program_settings.BackendEnabled(), "backend enabled flag should be read from QSettings");
@@ -177,8 +183,10 @@ auto TestSettingsRoundTrip() -> void {
           "saved app data directory should round-trip through QSettings");
   Require(reloaded.DatabaseDirectory() == database_directory,
           "saved database directory should round-trip through QSettings");
-  Require(reloaded.EditorDistDirectory() == editor_dist_directory,
-          "saved editor dist directory should round-trip through QSettings");
+  Require(reloaded.EditorDistDirectory() != editor_dist_directory,
+          "a stale persisted editor dist directory should not shadow the resolved bundle");
+  Require(reloaded.EditorDistDirectory().endsWith(QStringLiteral("frontend/editor/dist")),
+          "reloaded editor dist directory should resolve to the source-tree bundle");
   Require(reloaded.BackendBaseUrl() == backend_base_url,
           "saved backend base url should round-trip through QSettings");
   Require(reloaded.BackendEnabled(),
@@ -209,6 +217,29 @@ auto TestSettingsRoundTrip() -> void {
           "saved AI model should round-trip through QSettings");
   Require(reloaded.AiDisableThinking(),
           "saved disable-thinking flag should round-trip through QSettings");
+}
+
+auto TestConfiguredEditorDistDirectoryIsUsedWhenValid() -> void {
+  QTemporaryDir temporary_directory;
+  Require(temporary_directory.isValid(), "temporary directory should be valid");
+
+  const auto editor_dist_directory = temporary_directory.filePath(QStringLiteral("bundle"));
+  Require(QDir().mkpath(editor_dist_directory), "editor bundle directory should be created");
+  QFile index_file(QDir(editor_dist_directory).filePath(QStringLiteral("index.html")));
+  Require(index_file.open(QIODevice::WriteOnly), "editor bundle index.html should be writable");
+  index_file.write("<html></html>");
+  index_file.close();
+
+  const auto settings_path =
+      temporary_directory.filePath(QStringLiteral("cppwiki-editor-dist.ini"));
+  QSettings settings(settings_path, QSettings::IniFormat);
+  settings.setValue(cppwiki::ToQString(cppwiki::constants::kSettingsEditorDistDirectoryKey),
+                    editor_dist_directory);
+  settings.sync();
+
+  const auto program_settings = cppwiki::ProgramSettings::FromSettings(settings);
+  Require(program_settings.EditorDistDirectory() == editor_dist_directory,
+          "a valid configured editor dist directory should still be honoured by dev builds");
 }
 
 // issue #157: ToJson()/FromJson() cover every exportable field but never the three path fields
@@ -355,6 +386,7 @@ auto main(int argc, char* argv[]) -> int {
 
   TestDefaultSettings();
   TestSettingsOverrides();
+  TestConfiguredEditorDistDirectoryIsUsedWhenValid();
   TestSettingsRoundTrip();
   TestToJsonExcludesPathsAndIdentity();
   TestExportImportRoundTrip();
