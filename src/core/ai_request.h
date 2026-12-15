@@ -43,12 +43,30 @@ struct LocalAiChatRequestOptions final {
     body.insert(QStringLiteral("thinking"), thinking);
   }
 
+  // Mirror AiChatService::BuildRequestBody()'s message shape: a mode-specific
+  // system prompt followed by the context + prompt as one user message. Sending
+  // only a bare "mode: context" user message made chat models reply
+  // conversationally (inline suggestions became full chat answers).
   QJsonArray messages;
+  QJsonObject system_message;
+  system_message.insert(QStringLiteral("role"), QStringLiteral("system"));
+  system_message.insert(
+      QStringLiteral("content"),
+      ToQString(options.mode == QStringLiteral("inline") ? constants::kAiSystemPromptInline
+                : options.mode == QStringLiteral("autocomplete")
+                    ? constants::kAiSystemPromptAutocomplete
+                    : constants::kAiSystemPromptRewrite));
+  messages.append(system_message);
+
+  QString user_content = options.context_text;
+  if (!user_content.isEmpty()) {
+    user_content += QStringLiteral("\n\n");
+  }
+  user_content += options.prompt;
+
   QJsonObject message;
   message.insert(QStringLiteral("role"), QStringLiteral("user"));
-  message.insert(QStringLiteral("content"), options.mode + QStringLiteral(": ") +
-                                                options.context_text + QStringLiteral("\n\n") +
-                                                options.prompt);
+  message.insert(QStringLiteral("content"), user_content);
   messages.append(message);
   body.insert(QStringLiteral("messages"), messages);
 
