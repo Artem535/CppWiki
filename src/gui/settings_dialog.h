@@ -71,6 +71,9 @@ class SettingsDialog final : public QDialog {
   // together with the local API key when no backend is configured.
   oclero::qlementine::LineEdit* ai_base_url_edit_ = nullptr;
   oclero::qlementine::LineEdit* ai_model_edit_ = nullptr;
+  // Local-key request option: send {"thinking": {"type": "disabled"}} (DeepSeek
+  // enables thinking by default; see ADR-012).
+  QCheckBox* ai_disable_thinking_checkbox_ = nullptr;
   // Local-key fallback (ADR-012 addendum): only used/shown when no backend
   // is configured. The key itself is never held in ProgramSettings/QSettings
   // — it's read from and written to the OS keychain via ai_api_key_store_.

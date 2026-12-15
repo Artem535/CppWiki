@@ -64,7 +64,7 @@ class QEditorBridge final : public QObject {
   // Local-key fallback provider configuration (ADR-012 addendum): an OpenAI-compatible base URL
   // (or a full /chat/completions endpoint) and the model name used for direct provider calls.
   // Empty values fall back to constants::kAiDefaultBaseUrl / kAiDefaultModel.
-  void SetLocalAiProvider(QString base_url, QString model);
+  void SetLocalAiProvider(QString base_url, QString model, bool disable_thinking);
   void SetAiApiKeyStore(auth::AiApiKeyStore* key_store);
   // Mirrors ProgramSettings::AiFeaturesEnabled()/AiAutocompleteEnabled()/
   // AiInlineSuggestionsEnabled(); the JS side reads these from getBridgeInfo()
@@ -271,6 +271,7 @@ class QEditorBridge final : public QObject {
   QString ai_backend_access_token_;
   QString ai_local_base_url_;
   QString ai_local_model_;
+  bool ai_local_disable_thinking_ = false;
   auth::AiApiKeyStore* ai_api_key_store_ = nullptr;
   QNetworkAccessManager* network_manager_ = nullptr;
   bool ai_features_enabled_ = false;

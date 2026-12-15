@@ -98,7 +98,7 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent)
   // managers the transient-for hint tiling WMs need to float it instead of tiling it in.
   setWindowTitle(QStringLiteral("Settings"));
   setModal(true);
-  resize(680, 540);
+  resize(680, 580);
 
   auto* root_layout = new QVBoxLayout(this);
   root_layout->setContentsMargins(16, 16, 16, 16);
@@ -348,6 +348,11 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent)
   ai_model_edit_->setPlaceholderText(QStringLiteral("gpt-4o-mini"));
   ai_form_layout->addRow(ai_model_label, ai_model_edit_);
 
+  auto* ai_thinking_label = new QLabel(QStringLiteral("Thinking"), ai_page);
+  ai_disable_thinking_checkbox_ = new QCheckBox(QStringLiteral("Disable model thinking"), ai_page);
+  ai_disable_thinking_checkbox_->setChecked(current_settings_.AiDisableThinking());
+  ai_form_layout->addRow(ai_thinking_label, ai_disable_thinking_checkbox_);
+
   auto* ai_local_api_key_label = new QLabel(QStringLiteral("Local AI provider API key"), ai_page);
   ai_local_api_key_edit_ = new oclero::qlementine::LineEdit(ai_page);
   ai_local_api_key_edit_->setPlaceholderText(QStringLiteral("sk-..."));
@@ -359,16 +364,24 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent)
                      "mode, AI requests go directly from this machine to the AI provider, not "
                      "through cppwiki_server. The provider URL must be OpenAI-compatible: a base "
                      "URL such as https://api.openai.com/v1 or a full .../chat/completions "
-                     "endpoint."),
+                     "endpoint. Disabling thinking sends {\"thinking\": {\"type\": "
+                     "\"disabled\"}}, which DeepSeek supports; leave it off for providers that "
+                     "reject unknown request fields."),
       ai_page);
   ai_local_api_key_hint_->setWordWrap(true);
   ai_form_layout->addRow(QString{}, ai_local_api_key_hint_);
 
   const auto update_local_api_key_visibility = [this, ai_base_url_label, ai_model_label,
-                                                ai_local_api_key_label]() {
+                                                ai_thinking_label, ai_local_api_key_label]() {
     const auto show_local_key = !backend_enabled_checkbox_->isChecked();
-    QWidget* local_widgets[] = {ai_base_url_label,     ai_model_label, ai_local_api_key_label,
-                                ai_base_url_edit_,     ai_model_edit_, ai_local_api_key_edit_,
+    QWidget* local_widgets[] = {ai_base_url_label,
+                                ai_model_label,
+                                ai_thinking_label,
+                                ai_local_api_key_label,
+                                ai_base_url_edit_,
+                                ai_model_edit_,
+                                ai_disable_thinking_checkbox_,
+                                ai_local_api_key_edit_,
                                 ai_local_api_key_hint_};
     for (auto* widget : local_widgets) {
       widget->setVisible(show_local_key);
@@ -485,6 +498,7 @@ void SettingsDialog::ApplySettingsToWidgets(const ProgramSettings& settings) {
   ai_inline_suggestions_enabled_checkbox_->setChecked(settings.AiInlineSuggestionsEnabled());
   ai_base_url_edit_->setText(settings.AiBaseUrl());
   ai_model_edit_->setText(settings.AiModel());
+  ai_disable_thinking_checkbox_->setChecked(settings.AiDisableThinking());
 }
 
 auto SettingsDialog::BuildProgramSettings() const -> ProgramSettings {
@@ -509,7 +523,8 @@ auto SettingsDialog::BuildProgramSettings() const -> ProgramSettings {
       sync_enabled_checkbox_->isChecked(), font_size_spinbox_->value(),
       ai_features_enabled_checkbox_->isChecked(), ai_autocomplete_enabled_checkbox_->isChecked(),
       ai_inline_suggestions_enabled_checkbox_->isChecked(), ai_base_url_edit_->text().trimmed(),
-      ai_model_edit_->text().trimmed(), selected_accent_color_key_);
+      ai_model_edit_->text().trimmed(), ai_disable_thinking_checkbox_->isChecked(),
+      selected_accent_color_key_);
 }
 
 }  // namespace cppwiki::gui
