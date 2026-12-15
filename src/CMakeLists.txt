@@ -296,6 +296,21 @@ install(TARGETS cppwiki_app
         BUNDLE DESTINATION .
 )
 
+# Hunspell dictionaries for QtWebEngine's built-in spell checker (see main.cc's
+# QTWEBENGINE_DICTIONARIES_PATH setup and page.cc's SetSpellCheckLanguages call). Installed
+# next to the executable under this exact directory name.
+if (APPLE)
+    install(DIRECTORY ${CMAKE_SOURCE_DIR}/packaging/dictionaries/
+            DESTINATION cppwiki.app/Contents/MacOS/qtwebengine_dictionaries
+            FILES_MATCHING PATTERN "*.bdic" PATTERN "README*"
+    )
+else ()
+    install(DIRECTORY ${CMAKE_SOURCE_DIR}/packaging/dictionaries/
+            DESTINATION bin/qtwebengine_dictionaries
+            FILES_MATCHING PATTERN "*.bdic" PATTERN "README*"
+    )
+endif ()
+
 # kdchart and qt6keychain build as real shared libraries (KDChart_STATIC OFF above; qtkeychain
 # defaults to shared) but ship with no install() rules of their own -- without this, a packaged
 # app is silently missing a required runtime library. Co-locate them next to the executable: on
