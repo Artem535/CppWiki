@@ -36,13 +36,44 @@ auto TestDefaultBody() -> void {
   Require(!body.contains(QStringLiteral("tools")), "no tools should be sent without a tool name");
 
   const auto messages = body.value(QStringLiteral("messages")).toArray();
-  Require(messages.size() == 1, "exactly one user message should be built");
-  const auto message = messages.first().toObject();
+  Require(messages.size() == 2, "a system message and a user message should be built");
+  const auto system_message = messages.first().toObject();
+  Require(system_message.value(QStringLiteral("role")).toString() == QStringLiteral("system"),
+          "first message role should be system");
+  Require(system_message.value(QStringLiteral("content")).toString() ==
+              cppwiki::ToQString(cppwiki::constants::kAiSystemPromptRewrite),
+          "rewrite mode should use the rewrite system prompt");
+  const auto message = messages.at(1).toObject();
   Require(message.value(QStringLiteral("role")).toString() == QStringLiteral("user"),
-          "message role should be user");
+          "second message role should be user");
   Require(message.value(QStringLiteral("content")).toString() ==
-              QStringLiteral("rewrite: context\n\nimprove this"),
-          "message content should combine mode, context and prompt");
+              QStringLiteral("context\n\nimprove this"),
+          "user content should combine context and prompt without a mode prefix");
+}
+
+auto TestModeSystemPrompts() -> void {
+  auto inline_options = MakeOptions();
+  inline_options.mode = QStringLiteral("inline");
+  inline_options.prompt = QStringLiteral("some preceding text");
+  inline_options.context_text = QString();
+  const auto inline_body = cppwiki::ai::BuildLocalAiChatRequestBody(inline_options);
+
+  const auto inline_messages = inline_body.value(QStringLiteral("messages")).toArray();
+  Require(inline_messages.size() == 2, "inline request should contain system and user messages");
+  Require(inline_messages.first().toObject().value(QStringLiteral("content")).toString() ==
+              cppwiki::ToQString(cppwiki::constants::kAiSystemPromptInline),
+          "inline mode should use the inline system prompt");
+  Require(inline_messages.at(1).toObject().value(QStringLiteral("content")).toString() ==
+              QStringLiteral("some preceding text"),
+          "inline user content should be the context text only");
+
+  auto autocomplete_options = MakeOptions();
+  autocomplete_options.mode = QStringLiteral("autocomplete");
+  const auto autocomplete_body = cppwiki::ai::BuildLocalAiChatRequestBody(autocomplete_options);
+  const auto autocomplete_messages = autocomplete_body.value(QStringLiteral("messages")).toArray();
+  Require(autocomplete_messages.first().toObject().value(QStringLiteral("content")).toString() ==
+              cppwiki::ToQString(cppwiki::constants::kAiSystemPromptAutocomplete),
+          "autocomplete mode should use the autocomplete system prompt");
 }
 
 auto TestDisableThinking() -> void {
@@ -111,6 +142,7 @@ auto TestInvalidToolSchemaFallsBack() -> void {
 
 auto main() -> int {
   TestDefaultBody();
+  TestModeSystemPrompts();
   TestDisableThinking();
   TestToolCallingBody();
   TestInvalidToolSchemaFallsBack();
