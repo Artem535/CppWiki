@@ -210,6 +210,13 @@ void Page::BuildUi() {
       QByteArrayLiteral("cppwiki-attachment"),
       new gui::AttachmentUrlSchemeHandler(
           context_.document_repository, [this]() { return current_workspace_id_; }, editor_view_));
+
+  // Spelling (Hunspell) uses QtWebEngine's built-in spellchecker; dictionaries are bundled
+  // next to the executable and located through QTWEBENGINE_DICTIONARIES_PATH (set in main.cc).
+  if (auto* profile = editor_view_->page()->profile(); profile != nullptr) {
+    profile->setSpellCheckEnabled(true);
+    profile->setSpellCheckLanguages({QStringLiteral("en-US"), QStringLiteral("ru-RU")});
+  }
   editor_view_->page()->setWebChannel(channel_);
   InstallWebChannelScript();
   InstallNativeFilePickerGuards();

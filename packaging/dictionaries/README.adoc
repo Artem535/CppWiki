@@ -1,0 +1,14 @@
+= Bundled spellcheck dictionaries
+
+QtWebEngine uses Hunspell `.bdic` dictionaries for its built-in spell checker. The files here are
+installed next to the executable (`qtwebengine_dictionaries/`) so packaged builds work offline;
+`main.cc` points `QTWEBENGINE_DICTIONARIES_PATH` at that directory before QtWebEngine initializes.
+
+* `en-US.bdic` — the `en_US.bdic` Hunspell dictionary shipped with QtWebEngine/Chromium
+  (from the Qt 6.11 installation; see `README_en_US.txt` for the SCOWL/Hunspell notice).
+* `ru-RU.bdic` — converted from the LibreOffice `ru_RU.aff`/`ru_RU.dic` dictionary
+  (BSD-style licence, see `README_ru_RU.txt`) with Qt's `qwebengine_convert_dict` tool
+  (`qwebengine_convert_dict ru_RU.dic ru-RU.bdic`).
+
+File names use hyphenated language tags because `QWebEngineProfile::setSpellCheckLanguages()`
+looks up `<language>.bdic` using the same form (`en-US`, `ru-RU`).
