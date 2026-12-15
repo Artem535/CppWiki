@@ -29,7 +29,7 @@ import { ExcalidrawCanvasView } from "./canvas/ExcalidrawCanvasView";
 import { AttachmentBlock, getAttachmentSlashMenuItem } from "./blocks/AttachmentBlock";
 import { setAttachmentBridge } from "./blocks/attachmentBridgeContext";
 import { uploadAttachment } from "./blocks/attachmentUpload";
-import { getClipboardFiles } from "./blocks/clipboardAttachments";
+import { getClipboardFiles, resolveClipboardPaste } from "./blocks/clipboardAttachments";
 import { getMermaidSlashMenuItem, MermaidBlock } from "./blocks/MermaidBlock";
 import { ProjectBoardView } from "./project/ProjectBoardView";
 import { createEditorBridge } from "./bridge";
@@ -223,16 +223,20 @@ function EditorApp() {
       },
       pasteHandler: ({ event, editor: activeEditor, defaultPasteHandler }) => {
         const files = getClipboardFiles(event);
-        if (files.length === 0 && !event.clipboardData) {
+        const clipboardTypes = Array.from(event.clipboardData?.types ?? []);
+        const hasTextContent =
+          clipboardTypes.includes("text/plain") || clipboardTypes.includes("text/html");
+        if (files.length === 0 && hasTextContent) {
+          // Clipboard data is only readable during the event dispatch. Delegate text/HTML to
+          // BlockNote synchronously -- probing the bridge first and calling the default handler
+          // after the await silently dropped text pastes.
           return defaultPasteHandler();
         }
 
         // BlockNote's built-in paste handler does not insert clipboard image/file items when
-        // the editor is hosted in QWebEngine. When JavaScript cannot expose a file, ask the
-        // native bridge as well; QWebEngine may report an empty `types` list for binary data.
-        // Keep pasted images as native BlockNote image blocks and use the custom attachment
-        // block only for generic files. Ordinary text/HTML is passed back to BlockNote if the
-        // native clipboard has no file.
+        // the editor is hosted in QWebEngine. Stop the browser default and resolve files (or,
+        // when the event exposes none, the native clipboard) through the bridge. Pasted images
+        // become native image blocks, generic files become the custom attachment block.
         event.preventDefault();
         void (async () => {
           const activeBridge = bridge_ref.current;
@@ -241,14 +245,10 @@ function EditorApp() {
             return;
           }
 
+          const attachments = await resolveClipboardPaste(event, activeBridge, uploadAttachment);
+
           let referenceBlock = activeEditor.getTextCursorPosition().block;
-          const insertClipboardItem = (attachment: {
-            attachmentId: string;
-            uri: string;
-            filename: string;
-            mimeType: string;
-            sizeBytes: number;
-          }) => {
+          for (const attachment of attachments) {
             const [insertedBlock] = attachment.mimeType.startsWith("image/")
               ? activeEditor.insertBlocks(
                   [
@@ -280,32 +280,6 @@ function EditorApp() {
                   "after",
                 );
             referenceBlock = insertedBlock;
-          };
-
-          if (files.length === 0) {
-            const pasted = await activeBridge.pasteClipboardAttachment();
-            if (pasted.ok) {
-              insertClipboardItem(pasted.result);
-            } else if (pasted.error.code !== "clipboard_unsupported" && pasted.error.code !== "clipboard_empty") {
-              console.error("Failed to read clipboard attachment", pasted.error);
-            } else {
-              defaultPasteHandler();
-            }
-            return;
-          }
-
-          for (const file of files) {
-            const uploaded = await uploadAttachment(activeBridge, file);
-            if (!uploaded.ok) {
-              console.error("Failed to upload clipboard attachment", uploaded.error);
-              continue;
-            }
-            insertClipboardItem({
-              ...uploaded.result,
-              filename: file.name,
-              mimeType: file.type || "application/octet-stream",
-              sizeBytes: file.size,
-            });
           }
         })();
         return true;
