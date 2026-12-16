@@ -2,6 +2,7 @@ import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
 import type { EditorState, Transaction } from "prosemirror-state";
+import { inlineCursorMarker } from "../constants";
 import { InlineSuggestionScheduler } from "./inlineSuggestionScheduler";
 
 /**
@@ -67,10 +68,22 @@ function ghostTextWidget(pos: number, text: string): Decoration {
   );
 }
 
-/** Extracts up to `contextChars` of plain text immediately preceding `pos`. */
-function extractPrecedingContext(state: EditorState, pos: number, contextChars: number): string {
+/**
+ * Extracts up to `contextChars` of plain text on each side of `pos` and joins
+ * them with the cursor marker the provider prompt expects. Seeing both sides
+ * lets the model make the continuation fit the text that follows the caret.
+ * Returns an empty string when there is no non-whitespace text around the
+ * cursor (nothing to continue).
+ */
+export function extractInlineContext(state: EditorState, pos: number, contextChars: number): string {
   const start = Math.max(0, pos - contextChars);
-  return state.doc.textBetween(start, pos, "\n", "\n");
+  const end = Math.min(state.doc.content.size, pos + contextChars);
+  const before = state.doc.textBetween(start, pos, "\n", "\n");
+  const after = state.doc.textBetween(pos, end, "\n", "\n");
+  if (before.trim().length === 0 && after.trim().length === 0) {
+    return "";
+  }
+  return `${before}${inlineCursorMarker}${after}`;
 }
 
 export function createInlineSuggestionExtension(options: InlineSuggestionExtensionOptions) {
@@ -87,15 +100,11 @@ export function createInlineSuggestionExtension(options: InlineSuggestionExtensi
         if (!(selection instanceof TextSelection) || !selection.empty) {
           return;
         }
-        // Guard against the cursor having moved on (without a doc change,
-        // e.g. arrow keys) since this request was scheduled: only show the
-        // suggestion if the preceding context still matches what we asked
-        // the provider to continue.
-        const currentContext = extractPrecedingContext(
-          state,
-          selection.from,
-          options.contextChars,
-        );
+        // Guard against the cursor or surrounding text having changed since
+        // this request was scheduled: only show the suggestion if the full
+        // before/after context still matches what the provider was asked to
+        // continue.
+        const currentContext = extractInlineContext(state, selection.from, options.contextChars);
         if (currentContext !== forContextText) {
           return;
         }
@@ -135,6 +144,16 @@ export function createInlineSuggestionExtension(options: InlineSuggestionExtensi
           // Any other doc change (typing, accept-via-other-path, etc.)
           // dismisses a currently-showing suggestion (issue #59: "continuing
           // to type dismisses it").
+          return { decorations: DecorationSet.empty, suggestion: null, from: null };
+        }
+        if (
+          previous.suggestion !== null &&
+          tr.selectionSet &&
+          (!tr.selection.empty || tr.selection.from !== previous.from)
+        ) {
+          // Moving the caret / changing the selection dismisses ghost text
+          // immediately, instead of letting it linger over the text the user
+          // just moved to.
           return { decorations: DecorationSet.empty, suggestion: null, from: null };
         }
         if (tr.docChanged) {
@@ -197,7 +216,7 @@ export function createInlineSuggestionExtension(options: InlineSuggestionExtensi
         return;
       }
 
-      const contextText = extractPrecedingContext(state, selection.from, options.contextChars);
+      const contextText = extractInlineContext(state, selection.from, options.contextChars);
       scheduler.schedule(contextText);
     },
 
@@ -215,6 +234,18 @@ export function createInlineSuggestionExtension(options: InlineSuggestionExtensi
             .insertText(suggestion, from)
             .setMeta(inlineSuggestionPluginKey, { type: "clear" } satisfies ClearSuggestionMeta);
           view.dispatch(tr);
+          scheduler.cancel();
+          return true;
+        },
+        Escape: () => {
+          const view = this.editor.view;
+          const pluginState = inlineSuggestionPluginKey.getState(view.state);
+          if (!pluginState || pluginState.suggestion === null) {
+            return false;
+          }
+          view.dispatch(
+            view.state.tr.setMeta(inlineSuggestionPluginKey, { type: "clear" } satisfies ClearSuggestionMeta),
+          );
           scheduler.cancel();
           return true;
         },
