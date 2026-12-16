@@ -150,9 +150,10 @@ inline constexpr std::string_view kAiSystemPromptAutocomplete =
 // single continuation rather than a full rewrite or an open-ended "keep writing"
 // response — this keeps latency and output size down for the self-hosted provider.
 inline constexpr std::string_view kAiSystemPromptInline =
-    "Continue the user's text with a short, natural completion (a few words to one "
-    "sentence). Output only the continuation text, with no explanation, no quotes, "
-    "and no repetition of the given text.";
+    "Complete the user's text at the <CURSOR> marker with a short, natural continuation "
+    "(a few words to one sentence). Text before and after the marker is context; make "
+    "the completion fit naturally between the two sides and do not repeat either side. "
+    "Output only the text to insert at the marker, with no explanation and no quotes.";
 
 }  // namespace cppwiki::constants
 
