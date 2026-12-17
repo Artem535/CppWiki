@@ -1823,3 +1823,110 @@ button.property-value--text:disabled {
   }
 }
 
+
+/* Printing / PDF export (File > Export PDF...). QtWebEngine prints the current editor view, so
+   switch the dark app theme to ink-on-white and hide all interactive chrome; the long-document
+   containers must stop clipping/scrolling so content flows across PDF pages. */
+@media print {
+  :root {
+    color-scheme: light;
+    --app-bg: #ffffff;
+    --app-surface: #ffffff;
+    --app-surface-muted: #f5f5f5;
+    --app-surface-hover: #eeeeee;
+    --app-surface-active: #dddddd;
+    --app-border: #cccccc;
+    --app-text: #111111;
+    --app-text-muted: #555555;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .app-shell,
+  .editor-pane,
+  .editor-surface {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .editor-surface {
+    padding: 0 !important;
+  }
+
+  .bn-container {
+    max-width: none !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .bn-editor,
+  .bn-editor * {
+    color: #111111 !important;
+  }
+
+  .bn-container a {
+    color: #0b57d0 !important;
+  }
+
+  .bn-side-menu,
+  .bn-toolbar,
+  .bn-action-toolbar,
+  .bn-suggestion-menu,
+  .bn-menu-dropdown,
+  .bn-grid-suggestion-menu,
+  .bn-drag-handle-menu,
+  .bn-drag-preview,
+  .bn-table-handle,
+  .bn-table-cell-handle,
+  .bn-resize-handle,
+  .bn-threads-sidebar,
+  .bn-ui-container,
+  .cppwiki-ghost-text,
+  .properties-drawer,
+  .properties-drawer-backdrop {
+    display: none !important;
+  }
+
+  img,
+  svg,
+  video {
+    max-width: 100% !important;
+  }
+
+  .notebook-view,
+  .openapi-spec-view {
+    max-width: none !important;
+    min-height: 0 !important;
+    height: auto !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .notebook-cell {
+    background: #ffffff !important;
+    color: #111111 !important;
+    border-color: #cccccc !important;
+  }
+
+  .notebook-cell-toolbar,
+  .notebook-add-cell-toolbar,
+  .notebook-cell-delete {
+    display: none !important;
+  }
+
+  .excalidraw-canvas {
+    position: static !important;
+    height: auto !important;
+  }
+}

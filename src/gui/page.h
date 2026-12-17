@@ -67,6 +67,10 @@ class Page final : public QWidget, public IPage {
   // routing through the JS/React layer. No-ops when no document is open or the open document is
   // a kWikiPage (wiki pages have no export concept).
   void ExportCurrentDocumentToFile();
+  // Exports the web-rendered document currently shown in editor_view_ to a PDF chosen via a
+  // native save dialog, using QtWebEngine's printToPdf (print media CSS in the editor bundle
+  // strips the dark app theme and UI chrome). Not applicable to the native project-board widget.
+  void ExportCurrentDocumentToPdf();
   // Native Import entry point (issue #102 follow-up): unlike ExportCurrentDocumentToFile(),
   // deliberately does NOT touch the currently open document — it always creates a brand new
   // document instead, so it no longer depends on a document being open or editable (the old

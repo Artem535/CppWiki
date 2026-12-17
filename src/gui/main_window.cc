@@ -568,6 +568,14 @@ void MainWindow::BuildUi() {
       current_page_->ExportCurrentDocumentToFile();
     }
   });
+  export_pdf_action_ = new QAction(QStringLiteral("Export PDF..."), this);
+  export_pdf_action_->setObjectName(QStringLiteral("exportPdfAction"));
+  export_pdf_action_->setVisible(false);
+  connect(export_pdf_action_, &QAction::triggered, this, [this]() {
+    if (current_page_ != nullptr) {
+      current_page_->ExportCurrentDocumentToPdf();
+    }
+  });
   // Issue #164: workspace-level backup/restore, always visible -- unlike document Import/Export,
   // these operate on the whole active workspace, not the currently open document.
   backup_workspace_action_ = new QAction(QStringLiteral("Backup Workspace..."), this);
@@ -686,6 +694,7 @@ void MainWindow::BuildUi() {
   file_menu_->setObjectName(QStringLiteral("fileMenu"));
   file_menu_->addAction(import_action_);
   file_menu_->addAction(export_action_);
+  file_menu_->addAction(export_pdf_action_);
   file_menu_->addSeparator();
   file_menu_->addAction(backup_workspace_action_);
   file_menu_->addAction(restore_workspace_action_);
@@ -1047,7 +1056,7 @@ void MainWindow::UpdateEditModeUi(const QString& label, bool checked, bool enabl
 
 void MainWindow::UpdateFileActionsUi(document::DocumentKind kind, bool has_document) {
   if (document_tools_toolbar_ == nullptr || import_action_ == nullptr ||
-      export_action_ == nullptr) {
+      export_action_ == nullptr || export_pdf_action_ == nullptr) {
     return;
   }
 
@@ -1058,6 +1067,9 @@ void MainWindow::UpdateFileActionsUi(document::DocumentKind kind, bool has_docum
   // constructed in BuildUi().
   const bool export_applicable = has_document && kind != document::DocumentKind::kWikiPage;
   export_action_->setVisible(export_applicable);
+  // PDF printing captures the web-rendered editor; the project board is a native Qt widget on a
+  // separate stack page, so it is not covered by this action.
+  export_pdf_action_->setVisible(has_document && kind != document::DocumentKind::kProjectBoard);
   if (!export_applicable) {
     return;
   }

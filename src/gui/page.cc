@@ -17,7 +17,10 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPageLayout>
+#include <QPageSize>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSet>
 #include <QSize>
 #include <QStackedWidget>
@@ -996,6 +999,48 @@ void Page::ExportPersistedCurrentDocument() {
   emit documentStatusChanged(
       QStringLiteral("Exported to %1").arg(result.value(QStringLiteral("fileName")).toString()),
       false);
+}
+
+void Page::ExportCurrentDocumentToPdf() {
+  if (editor_view_ == nullptr || selected_page_id_.isEmpty() || content_stack_ == nullptr ||
+      content_stack_->currentWidget() != editor_view_) {
+    return;
+  }
+
+  auto title = selected_page_id_;
+  for (const auto& summary : last_document_summaries_) {
+    if (summary.id == selected_page_id_.toStdString()) {
+      title = QString::fromStdString(summary.title);
+      break;
+    }
+  }
+  title = title.trimmed().isEmpty() ? selected_page_id_ : title.trimmed();
+  title.replace(QRegularExpression(QStringLiteral(R"([\\/:*?"<>|])")), QStringLiteral("_"));
+  if (!title.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive)) {
+    title += QStringLiteral(".pdf");
+  }
+
+  auto file_path = QFileDialog::getSaveFileName(this, QStringLiteral("Export PDF"), title,
+                                                QStringLiteral("PDF files (*.pdf)"));
+  if (file_path.isEmpty()) {
+    return;
+  }
+  if (!file_path.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive)) {
+    file_path += QStringLiteral(".pdf");
+  }
+
+  connect(
+      editor_view_->page(), &QWebEnginePage::pdfPrintingFinished, this,
+      [this](const QString& path, bool success) {
+        emit documentStatusChanged(
+            success ? QStringLiteral("Exported to %1").arg(QFileInfo(path).fileName())
+                    : QStringLiteral("Export failed: could not write %1").arg(path),
+            !success);
+      },
+      Qt::SingleShotConnection);
+  editor_view_->page()->printToPdf(file_path,
+                                   QPageLayout(QPageSize(QPageSize::A4), QPageLayout::Portrait,
+                                               QMarginsF(15, 15, 15, 15), QPageLayout::Millimeter));
 }
 
 void Page::ImportDocumentAsNewFile() {
