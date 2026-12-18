@@ -40,17 +40,16 @@ class DocumentContextMenu final : public QFrame {
  signals:
   void actionRequested(cppwiki::gui::DocumentContextMenu::Action action);
 
-  // Emitted when a specific kind was chosen from the "New document" options
-  // (Wiki page / Jupyter notebook / Excalidraw canvas). `kind` defaults to
-  // DocumentKind::kWikiPage when "Wiki page" is chosen, matching today's
-  // single hardcoded "Add child page" behavior byte-for-byte.
+  // Emitted when a specific kind was chosen from the "New document" options. `kind` defaults to
+  // DocumentKind::kWikiPage when "Wiki page" is chosen, matching today's single hardcoded
+  // "Add child page" behavior byte-for-byte.
   void newDocumentRequested(document::DocumentKind kind);
 
  private:
   void AddButton(Action action, const QString& text, const QIcon& icon, bool enabled);
-  // Adds the "New document" toggle and its three (initially hidden) kind
-  // options, expanded/collapsed inline within this same popup's layout —
-  // see the .cc file for why a nested QMenu submenu doesn't work here.
+  // Adds the "New document" toggle and one (initially hidden) option per user-creatable kind
+  // registered in the document kind registry, expanded/collapsed inline within this same popup's
+  // layout — see the .cc file for why a nested QMenu submenu doesn't work here.
   void AddNewDocumentOptions();
   void AddKindOption(document::DocumentKind kind, const QString& text);
 

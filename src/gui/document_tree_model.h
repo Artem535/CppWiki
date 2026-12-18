@@ -153,13 +153,13 @@ class DocumentTreeModel : public QAbstractItemModel {
   static constexpr int kIsConflictedRole = Qt::UserRole + 8;
   // Bundled monochrome SVG resource path (":/cppwiki/icons/...") for the row's
   // document::DocumentKind. Only meaningful for document rows; see
-  // DocumentKindIconResourcePath() for the kind -> path mapping.
+  // DocumentKindIconResourcePath() for where the path comes from.
   static constexpr int kDocumentKindIconPathRole = Qt::UserRole + 9;
   static constexpr auto kDocumentIdMimeType = "application/x-cppwiki-document-id";
 
-  // Returns the bundled monochrome SVG resource path for a given DocumentKind,
-  // following the same ":/cppwiki/icons/..." convention as the workspace rail
-  // icons (see workspace_rail_widget.cc).
+  // Returns the bundled monochrome SVG resource path for a given DocumentKind, taken from the
+  // kind's descriptor and falling back to the wiki page icon; follows the same
+  // ":/cppwiki/icons/..." convention as the workspace rail icons (see workspace_rail_widget.cc).
   [[nodiscard]] static QString DocumentKindIconResourcePath(document::DocumentKind kind);
 
  signals:

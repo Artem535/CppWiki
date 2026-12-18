@@ -6,6 +6,8 @@
 #include <QVBoxLayout>
 #include <utility>
 
+#include "document/document_kind_registry.h"
+
 namespace cppwiki::gui {
 
 DocumentContextMenu::DocumentContextMenu(const Options& options, QWidget* parent)
@@ -103,13 +105,16 @@ void DocumentContextMenu::AddNewDocumentOptions() {
     layout->addWidget(toggle);
   }
 
-  // "Wiki page" is first/default and, when chosen, must produce byte-identical
+  // The kinds come from the registry in registration order, so a kind is offered as soon as it
+  // is registered. "Wiki page" is first and default; when chosen it produces byte-identical
   // behavior to the old single hardcoded "Add child page" action.
-  AddKindOption(document::DocumentKind::kWikiPage, QStringLiteral("Wiki page"));
-  AddKindOption(document::DocumentKind::kJupyterNotebook, QStringLiteral("Jupyter notebook"));
-  AddKindOption(document::DocumentKind::kExcalidrawCanvas, QStringLiteral("Excalidraw canvas"));
-  AddKindOption(document::DocumentKind::kOpenApiSpec, QStringLiteral("OpenAPI spec"));
-  AddKindOption(document::DocumentKind::kProjectBoard, QStringLiteral("Project board"));
+  const auto& registry = document::DocumentKindRegistry::Default();
+  for (const auto* descriptor : registry.All()) {
+    if (descriptor->user_creatable) {
+      AddKindOption(registry.FromKey(descriptor->key),
+                    QString::fromStdString(descriptor->display_name));
+    }
+  }
 
   for (auto* kind_button : std::as_const(new_document_kind_buttons_)) {
     kind_button->setVisible(false);

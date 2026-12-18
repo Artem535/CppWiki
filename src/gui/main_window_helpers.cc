@@ -6,6 +6,7 @@
 #include <oclero/qlementine/widgets/StatusBadgeWidget.hpp>
 
 #include "auth/auth_session_manager.h"
+#include "gui/document_file_exchange.h"
 
 namespace cppwiki::gui::main_window_helpers {
 
@@ -290,34 +291,23 @@ auto MakeStatusWidget(const QString& initial_text, QWidget* parent)
   return {container, badge, label};
 }
 
+namespace {
+
+// Both labels name the kind's file extension when it has one ("Import .ipynb"). A kind without a
+// file form gets the bare verb, although MainWindow hides both actions for such a kind anyway.
+auto FileActionButtonLabel(const QString& verb, document::DocumentKind kind) -> QString {
+  const auto extension = document_file_exchange::FileExtensionForKind(kind);
+  return extension.isEmpty() ? verb : QStringLiteral("%1 .%2").arg(verb, extension);
+}
+
+}  // namespace
+
 auto ImportButtonLabel(document::DocumentKind kind) -> QString {
-  switch (kind) {
-    case document::DocumentKind::kJupyterNotebook:
-      return QStringLiteral("Import .ipynb");
-    case document::DocumentKind::kExcalidrawCanvas:
-      return QStringLiteral("Import .excalidraw");
-    case document::DocumentKind::kOpenApiSpec:
-    case document::DocumentKind::kProjectBoard:
-      return QStringLiteral("Import .json");
-    case document::DocumentKind::kWikiPage:
-      return QStringLiteral("Import");
-  }
-  return QStringLiteral("Import");
+  return FileActionButtonLabel(QStringLiteral("Import"), kind);
 }
 
 auto ExportButtonLabel(document::DocumentKind kind) -> QString {
-  switch (kind) {
-    case document::DocumentKind::kJupyterNotebook:
-      return QStringLiteral("Export .ipynb");
-    case document::DocumentKind::kExcalidrawCanvas:
-      return QStringLiteral("Export .excalidraw");
-    case document::DocumentKind::kOpenApiSpec:
-    case document::DocumentKind::kProjectBoard:
-      return QStringLiteral("Export .json");
-    case document::DocumentKind::kWikiPage:
-      return QStringLiteral("Export");
-  }
-  return QStringLiteral("Export");
+  return FileActionButtonLabel(QStringLiteral("Export"), kind);
 }
 
 }  // namespace cppwiki::gui::main_window_helpers

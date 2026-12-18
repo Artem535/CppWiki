@@ -4,10 +4,6 @@ add_executable(cppwiki_bridge_tests
   ${CMAKE_SOURCE_DIR}/src/bridge/editor_bridge.h
   ${CMAKE_SOURCE_DIR}/src/auth/ai_api_key_store.cc
   ${CMAKE_SOURCE_DIR}/src/auth/ai_api_key_store.h
-  ${CMAKE_SOURCE_DIR}/src/document/block_note_snapshot.h
-  ${CMAKE_SOURCE_DIR}/src/document/document.h
-  ${CMAKE_SOURCE_DIR}/src/document/document_validator.cc
-  ${CMAKE_SOURCE_DIR}/src/document/document_validator.h
   ${CMAKE_SOURCE_DIR}/src/core/constants.h
   ${CMAKE_SOURCE_DIR}/src/core/qt_string.h
   ${CMAKE_SOURCE_DIR}/src/core/uuid.cc
@@ -23,6 +19,7 @@ target_include_directories(cppwiki_bridge_tests
 
 target_link_libraries(cppwiki_bridge_tests
   PRIVATE
+    cppwiki_document
     Qt6::Core
     Qt6::Network
     Qt6::Widgets
@@ -40,10 +37,6 @@ add_test(
 
 add_executable(cppwiki_document_validator_tests
   document/document_validator_test.cc
-  ${CMAKE_SOURCE_DIR}/src/document/block_note_snapshot.h
-  ${CMAKE_SOURCE_DIR}/src/document/document.h
-  ${CMAKE_SOURCE_DIR}/src/document/document_validator.cc
-  ${CMAKE_SOURCE_DIR}/src/document/document_validator.h
 )
 
 target_include_directories(cppwiki_document_validator_tests
@@ -53,6 +46,7 @@ target_include_directories(cppwiki_document_validator_tests
 
 target_link_libraries(cppwiki_document_validator_tests
   PRIVATE
+    cppwiki_document
     Qt6::Core
     spdlog::spdlog
     reflectcpp::reflectcpp
@@ -108,6 +102,25 @@ cppwiki_apply_common_options(cppwiki_plugins_ui_tests)
 add_test(
   NAME cppwiki_plugins_ui_tests
   COMMAND cppwiki_plugins_ui_tests
+)
+
+# Issue #246: the document kind registry itself -- unchanged built-in keys, the once-per-key
+# fallback for unknown keys, registration rules, and a kind that only the test registers.
+add_executable(cppwiki_document_kind_registry_tests
+  document/document_kind_registry_test.cc
+)
+
+target_link_libraries(cppwiki_document_kind_registry_tests
+  PRIVATE
+    cppwiki_document
+    spdlog::spdlog
+)
+
+cppwiki_apply_common_options(cppwiki_document_kind_registry_tests)
+
+add_test(
+  NAME cppwiki_document_kind_registry_tests
+  COMMAND cppwiki_document_kind_registry_tests
 )
 
 if (CPPWIKI_BUILD_ADMIN_CLI)
@@ -243,8 +256,6 @@ add_test(
 
 add_executable(cppwiki_local_document_repository_tests
   storage/local_document_repository_test.cc
-  ${CMAKE_SOURCE_DIR}/src/document/block_note_snapshot.h
-  ${CMAKE_SOURCE_DIR}/src/document/document.h
   ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
 )
 
@@ -255,6 +266,7 @@ target_include_directories(cppwiki_local_document_repository_tests
 
 target_link_libraries(cppwiki_local_document_repository_tests
   PRIVATE
+    cppwiki_document
     spdlog::spdlog
     reflectcpp::reflectcpp
 )
@@ -302,7 +314,6 @@ add_test(
 
 add_executable(cppwiki_context_pack_composer_tests
   knowledge/context_pack_composer_test.cc
-  ${CMAKE_SOURCE_DIR}/src/document/block_note_snapshot.h
   ${CMAKE_SOURCE_DIR}/src/knowledge/context_pack_composer.cc
   ${CMAKE_SOURCE_DIR}/src/knowledge/context_pack_composer.h
   ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
@@ -316,6 +327,7 @@ target_include_directories(cppwiki_context_pack_composer_tests
 
 target_link_libraries(cppwiki_context_pack_composer_tests
   PRIVATE
+    cppwiki_document
     textfoundry_core
     reflectcpp::reflectcpp
 )
@@ -329,8 +341,6 @@ add_test(
 
 add_executable(cppwiki_context_pack_resolver_tests
   knowledge/context_pack_resolver_test.cc
-  ${CMAKE_SOURCE_DIR}/src/document/block_note_snapshot.h
-  ${CMAKE_SOURCE_DIR}/src/document/document.h
   ${CMAKE_SOURCE_DIR}/src/knowledge/context_pack_composer.cc
   ${CMAKE_SOURCE_DIR}/src/knowledge/context_pack_composer.h
   ${CMAKE_SOURCE_DIR}/src/knowledge/context_pack_resolver.cc
@@ -351,6 +361,7 @@ target_include_directories(cppwiki_context_pack_resolver_tests
 
 target_link_libraries(cppwiki_context_pack_resolver_tests
   PRIVATE
+    cppwiki_document
     textfoundry_core
     spdlog::spdlog
     reflectcpp::reflectcpp
@@ -365,8 +376,6 @@ add_test(
 
 add_executable(cppwiki_context_pack_render_tests
   knowledge/context_pack_render_test.cc
-  ${CMAKE_SOURCE_DIR}/src/document/block_note_snapshot.h
-  ${CMAKE_SOURCE_DIR}/src/document/document.h
   ${CMAKE_SOURCE_DIR}/src/knowledge/context_pack_composer.cc
   ${CMAKE_SOURCE_DIR}/src/knowledge/context_pack_composer.h
   ${CMAKE_SOURCE_DIR}/src/knowledge/context_pack_render.cc
@@ -389,6 +398,7 @@ target_include_directories(cppwiki_context_pack_render_tests
 
 target_link_libraries(cppwiki_context_pack_render_tests
   PRIVATE
+    cppwiki_document
     textfoundry_core
     spdlog::spdlog
     reflectcpp::reflectcpp
@@ -428,8 +438,6 @@ add_executable(cppwiki_file_document_repository_tests
   storage/file_document_repository_test.cc
   ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
   ${CMAKE_SOURCE_DIR}/src/storage/attachment.h
-  ${CMAKE_SOURCE_DIR}/src/document/block_note_snapshot.h
-  ${CMAKE_SOURCE_DIR}/src/document/document.h
   ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
   ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.h
   ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.cc
@@ -444,6 +452,7 @@ target_include_directories(cppwiki_file_document_repository_tests
 
 target_link_libraries(cppwiki_file_document_repository_tests
   PRIVATE
+    cppwiki_document
     spdlog::spdlog
     reflectcpp::reflectcpp
 )
@@ -457,8 +466,6 @@ add_test(
 
 add_executable(cppwiki_workspace_archive_tests
   storage/workspace_archive_test.cc
-  ${CMAKE_SOURCE_DIR}/src/document/block_note_snapshot.h
-  ${CMAKE_SOURCE_DIR}/src/document/document.h
   ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
   ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.h
   ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.cc
@@ -477,6 +484,7 @@ target_include_directories(cppwiki_workspace_archive_tests
 
 target_link_libraries(cppwiki_workspace_archive_tests
   PRIVATE
+    cppwiki_document
     spdlog::spdlog
     reflectcpp::reflectcpp
 )
@@ -514,6 +522,7 @@ target_compile_definitions(cppwiki_document_sync_service_tests
 
 target_link_libraries(cppwiki_document_sync_service_tests
   PRIVATE
+    cppwiki_document
     Qt6::Core
     spdlog::spdlog
 )
@@ -528,6 +537,9 @@ if(CPPWIKI_ENABLE_CBLITE_STORAGE)
     PRIVATE
       ${CMAKE_SOURCE_DIR}/src/storage/cblite_document_repository.cc
       ${CMAKE_SOURCE_DIR}/src/storage/cblite_document_repository.h
+      # The CBLite repository validates attachments through this translation unit.
+      ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
+      ${CMAKE_SOURCE_DIR}/src/storage/attachment.h
       ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
       ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.h
       ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
@@ -552,10 +564,6 @@ add_executable(cppwiki_conflict_merge_model_tests
   gui/conflict_merge_model_test.cc
   ${CMAKE_SOURCE_DIR}/src/core/uuid.cc
   ${CMAKE_SOURCE_DIR}/src/core/uuid.h
-  ${CMAKE_SOURCE_DIR}/src/document/block_note_snapshot.h
-  ${CMAKE_SOURCE_DIR}/src/document/document.h
-  ${CMAKE_SOURCE_DIR}/src/document/document_validator.cc
-  ${CMAKE_SOURCE_DIR}/src/document/document_validator.h
   ${CMAKE_SOURCE_DIR}/src/gui/merge/conflict_merge_model.cc
   ${CMAKE_SOURCE_DIR}/src/gui/merge/conflict_merge_model.h
   ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
@@ -568,6 +576,7 @@ target_include_directories(cppwiki_conflict_merge_model_tests
 
 target_link_libraries(cppwiki_conflict_merge_model_tests
   PRIVATE
+    cppwiki_document
     Qt6::Core
     spdlog::spdlog
     reflectcpp::reflectcpp
@@ -594,6 +603,7 @@ target_include_directories(cppwiki_document_tree_model_tests
 
 target_link_libraries(cppwiki_document_tree_model_tests
   PRIVATE
+    cppwiki_document
     Qt6::Core
     Qt6::Gui
     reflectcpp::reflectcpp
@@ -610,7 +620,6 @@ add_executable(cppwiki_document_context_menu_tests
   gui/document_context_menu_test.cc
   ${CMAKE_SOURCE_DIR}/src/gui/document_context_menu.cc
   ${CMAKE_SOURCE_DIR}/src/gui/document_context_menu.h
-  ${CMAKE_SOURCE_DIR}/src/document/document.h
 )
 
 target_include_directories(cppwiki_document_context_menu_tests
@@ -620,6 +629,7 @@ target_include_directories(cppwiki_document_context_menu_tests
 
 target_link_libraries(cppwiki_document_context_menu_tests
   PRIVATE
+    cppwiki_document
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets
@@ -632,12 +642,45 @@ add_test(
   COMMAND cppwiki_document_context_menu_tests
 )
 
+# Issue #246: the production code that dispatches on a document kind -- tree icons, the "New
+# document" menu, file import/export and the editor host -- must work for a kind that is only
+# registered, by this test, without any production code knowing it.
+add_executable(cppwiki_document_kind_dispatch_tests
+  gui/document_kind_dispatch_test.cc
+  ${CMAKE_SOURCE_DIR}/src/gui/document_context_menu.cc
+  ${CMAKE_SOURCE_DIR}/src/gui/document_context_menu.h
+  ${CMAKE_SOURCE_DIR}/src/gui/document_editor_host.cc
+  ${CMAKE_SOURCE_DIR}/src/gui/document_editor_host.h
+  ${CMAKE_SOURCE_DIR}/src/gui/document_file_exchange.cc
+  ${CMAKE_SOURCE_DIR}/src/gui/document_file_exchange.h
+  ${CMAKE_SOURCE_DIR}/src/gui/document_tree_model.cc
+  ${CMAKE_SOURCE_DIR}/src/gui/document_tree_model.h
+  ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
+)
+
+target_include_directories(cppwiki_document_kind_dispatch_tests
+  PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(cppwiki_document_kind_dispatch_tests
+  PRIVATE
+    cppwiki_document
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+    spdlog::spdlog
+)
+
+cppwiki_apply_common_options(cppwiki_document_kind_dispatch_tests)
+
+add_test(
+  NAME cppwiki_document_kind_dispatch_tests
+  COMMAND cppwiki_document_kind_dispatch_tests
+)
+
 add_executable(cppwiki_conflict_merge_resolution_tests
   gui/conflict_merge_resolution_test.cc
-  ${CMAKE_SOURCE_DIR}/src/document/block_note_snapshot.h
-  ${CMAKE_SOURCE_DIR}/src/document/document.h
-  ${CMAKE_SOURCE_DIR}/src/document/document_validator.cc
-  ${CMAKE_SOURCE_DIR}/src/document/document_validator.h
   ${CMAKE_SOURCE_DIR}/src/gui/merge/conflict_merge_resolution.cc
   ${CMAKE_SOURCE_DIR}/src/gui/merge/conflict_merge_resolution.h
   ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
@@ -650,6 +693,7 @@ target_include_directories(cppwiki_conflict_merge_resolution_tests
 
 target_link_libraries(cppwiki_conflict_merge_resolution_tests
   PRIVATE
+    cppwiki_document
     Qt6::Core
     spdlog::spdlog
     reflectcpp::reflectcpp
@@ -787,8 +831,6 @@ if(CPPWIKI_ENABLE_CBLITE_STORAGE)
   add_executable(cppwiki_cblite_repository_tests
     storage/cblite_repository_test.cc
     ${CMAKE_SOURCE_DIR}/src/core/constants.h
-    ${CMAKE_SOURCE_DIR}/src/document/block_note_snapshot.h
-    ${CMAKE_SOURCE_DIR}/src/document/document.h
     ${CMAKE_SOURCE_DIR}/src/sync/sync_bootstrap.cc
     ${CMAKE_SOURCE_DIR}/src/sync/sync_bootstrap.h
     ${CMAKE_SOURCE_DIR}/src/storage/cblite_document_repository.cc
@@ -807,6 +849,7 @@ if(CPPWIKI_ENABLE_CBLITE_STORAGE)
 
   target_link_libraries(cppwiki_cblite_repository_tests
     PRIVATE
+      cppwiki_document
       CBLite::cblite
       Qt6::Core
       spdlog::spdlog
@@ -843,8 +886,6 @@ if(CPPWIKI_ENABLE_CBLITE_STORAGE)
   add_executable(cppwiki_attachment_sync_e2e_tests
     storage/attachment_sync_e2e_test.cc
     ${CMAKE_SOURCE_DIR}/src/core/constants.h
-    ${CMAKE_SOURCE_DIR}/src/document/block_note_snapshot.h
-    ${CMAKE_SOURCE_DIR}/src/document/document.h
     ${CMAKE_SOURCE_DIR}/src/sync/sync_bootstrap.cc
     ${CMAKE_SOURCE_DIR}/src/sync/sync_bootstrap.h
     ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
@@ -863,6 +904,7 @@ if(CPPWIKI_ENABLE_CBLITE_STORAGE)
 
   target_link_libraries(cppwiki_attachment_sync_e2e_tests
     PRIVATE
+      cppwiki_document
       CBLite::cblite
       Qt6::Core
       spdlog::spdlog

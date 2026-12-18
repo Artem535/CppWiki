@@ -67,8 +67,9 @@ auto MakeStatusWidget(const QString& initial_text, QWidget* parent)
     -> std::tuple<QWidget*, oclero::qlementine::StatusBadgeWidget*, QLabel*>;
 
 // Label text for the native Import/Export controls (issue #96), naming the concrete file kind
-// ("Import .ipynb" / "Import .excalidraw") rather than a generic "Import" — the kWikiPage
-// fallback is never actually shown since MainWindow hides both buttons for that kind.
+// ("Import .ipynb" / "Import .excalidraw") rather than a generic "Import", from the kind's file
+// extension. The bare-verb fallback for a kind without a file form is never actually shown, since
+// MainWindow hides both buttons for such a kind.
 auto ImportButtonLabel(document::DocumentKind kind) -> QString;
 auto ExportButtonLabel(document::DocumentKind kind) -> QString;
 

@@ -1,0 +1,108 @@
+= ADR-021 — Document kinds are a registry keyed by stable string
+
+== Status
+
+Accepted
+
+== Date
+
+2026-11-25
+
+'''
+
+== Context
+
+ADR-017 introduced `DocumentKind` as a closed C++ enum. It grew from three values to six: `wikiPage`,
+`jupyterNotebook`, `excalidrawCanvas`, `openApiSpec`, `projectBoard` and `task`. Everything that
+behaves differently per kind switched on that enum:
+
+* the validator, which checks BlockNote JSON for a wiki page and only well-formedness for the rest;
+* the editor bridge, for the content of a new document, the properties it starts with and how its
+  content travels to the editor;
+* file import and export: extensions, dialog filters, button labels and recognising a file's kind;
+* the icon in the document tree and the entries of the "New document" menu;
+* `Page`, which special-cased the project board to show a native widget instead of the web editor.
+
+That works only while every kind is known at compile time. The plugin-platform roadmap (#242) needs
+kinds that arrive together with a plugin, starting with the meeting record (#249), and none of those
+switches can be extended without editing platform code.
+
+Two designs were considered:
+
+* Keep the enum and add a value per new kind, extending every switch each time.
+* Replace the enum with a runtime registry: a stable string key per kind, and a descriptor that
+  holds everything the host does differently for it.
+
+'''
+
+== Decision
+
+Replace the enum with a registry. `DocumentKind` stays a value type with the same constants, but it
+names a kind by its persisted string key, and `DocumentKindRegistry` maps keys to descriptors.
+
+A `DocumentKindDescriptor` holds:
+
+* the key and a display name;
+* whether users create the kind by hand;
+* the validator and the content of a new, empty document;
+* how content travels to the editor: as a BlockNote block array or as raw JSON;
+* file import and export: the export extension, the extensions Import accepts, the dialog filter, a
+  content sniffer and how imported text is handled;
+* the icon in the document tree;
+* the property catalog a new document starts with;
+* optionally, a factory for a native editor.
+
+The rules that follow from it:
+
+* The default registry holds the six built-in kinds, described in one table in
+  `src/document/builtin_document_kinds.cc`.
+* The host reads the descriptor and keeps no per-kind code of its own. The validator, the editor
+  bridge, file import and export, the tree icons and the "New document" menu have no `switch` on
+  the kind left.
+* `Page` shows editors through `DocumentEditorHost`: the web editor for a kind without a factory,
+  otherwise the native editor the factory creates the first time the kind is shown. The GUI layer
+  attaches the project board's native widget at startup, so it is no longer a special case in
+  `Page`.
+* The persisted keys do not change. A missing or unknown key resolves to `wikiPage`, as it did
+  before, and the fallback is logged once per key.
+* `document/` is its own static library, `cppwiki_document`, so the registry is linked once by the
+  application and by the tests instead of being compiled into each.
+
+'''
+
+== Consequences
+
+=== Positive
+
+* A kind can be added by registering a descriptor, with no change to platform code. The tests
+  register kinds that nothing in production knows about and check that every dispatch site handles
+  them.
+* A kind a build does not know, for example one whose plugin is disabled, cannot break it: its
+  documents are handled as wiki pages and say so in the log.
+* What differs between kinds is written down once, as data, instead of being spread over ten
+  `switch` statements.
+
+=== Negative
+
+* `PageMetadata::kind` grows from one byte to a borrowed string view, and comparing kinds compares
+  keys. Neither is measurable next to the strings a page already carries.
+* A descriptor pointer is borrowed from the registry. Registering a kind, attaching an editor and
+  unregistering are therefore startup and shutdown operations; lookups are safe from any thread.
+* The web editor bundle still routes built-in kinds by their key in TypeScript. That is already
+  string-keyed, but a kind registered at runtime needs a renderer on that side as well before the
+  web editor can open it.
+
+=== Behaviour changes
+
+* Export is offered only for kinds that declare an export extension. Before, every kind but the wiki
+  page could be exported, so a task produced a file named `<id>.` with an empty filter.
+* Everything else is as it was, including that a task is validated as BlockNote JSON but still
+  travels to the editor as raw JSON.
+
+'''
+
+== Related
+
+* ADR-017 introduced document kinds and their persisted keys.
+* ADR-018 covers `SchemaVersion`, which is unchanged.
+* The Plugin API v0 design (#243) relies on this registry for doc-kind plugins.

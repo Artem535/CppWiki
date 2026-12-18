@@ -156,6 +156,96 @@ auto TestFileRepositoryRoundTripsDocumentKind() -> void {
   std::filesystem::remove_all(storage_directory);
 }
 
+// Issue #246: a page record as earlier versions wrote it, by hand. `kind_fields` is inserted
+// between schema_version and title: empty for a record that predates kinds, otherwise the
+// persisted kind field with its trailing comma.
+auto WriteLegacyRecord(const std::filesystem::path& pages_directory, const std::string& id,
+                       const std::string_view kind_fields) -> void {
+  // The snapshot is stored as a JSON string inside the record, so its quotes are escaped.
+  auto escaped_snapshot = std::string{};
+  for (const char c : std::string_view(R"({"schema_version":1,"title":"Legacy","blocks":[]})")) {
+    if (c == '"' || c == '\\') {
+      escaped_snapshot += '\\';
+    }
+    escaped_snapshot += c;
+  }
+
+  const auto record = std::string(R"({"id":")") + id + R"(","schema_version":1,)" +
+                      std::string(kind_fields) +
+                      R"("title":"Legacy","workspace_id":"engineering","parent_id":null,)"
+                      R"("sort_order":0,"created_at":"2026-01-01T00:00:00.000Z",)"
+                      R"("updated_at":"2026-01-01T00:00:00.000Z","created_by":"creator",)"
+                      R"("updated_by":"editor","content_version":1,"raw_snapshot_json":")" +
+                      escaped_snapshot + "\"}";
+  std::ofstream out(pages_directory / (id + ".json"), std::ios::binary | std::ios::trunc);
+  out << record;
+}
+
+auto ReadStoredRecord(const std::filesystem::path& pages_directory, const std::string& id)
+    -> std::string {
+  std::ifstream input(pages_directory / (id + ".json"), std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+}
+
+// Issue #246: kinds are resolved through a registry now, but records already on disk must load
+// with the kind they were written with, and keep writing the same key afterwards. One record
+// predates kinds entirely; the others carry the keys earlier versions persisted, including two
+// no build ever knew, which must fall back to the wiki page.
+auto TestFileRepositoryLoadsRecordsWrittenBeforeTheKindRegistry() -> void {
+  const auto storage_directory =
+      std::filesystem::temp_directory_path() / "cppwiki-file-repo-legacy-kind-test";
+  std::filesystem::remove_all(storage_directory);
+  const auto pages_directory = storage_directory / "pages";
+  std::filesystem::create_directories(pages_directory);
+
+  WriteLegacyRecord(pages_directory, "legacy-no-kind", "");
+  WriteLegacyRecord(pages_directory, "legacy-notebook", R"("kind":"jupyterNotebook",)");
+  WriteLegacyRecord(pages_directory, "legacy-canvas", R"("kind":"excalidrawCanvas",)");
+  WriteLegacyRecord(pages_directory, "legacy-board", R"("kind":"projectBoard",)");
+  WriteLegacyRecord(pages_directory, "legacy-task", R"("kind":"task",)");
+  WriteLegacyRecord(pages_directory, "legacy-retired-kind", R"("kind":"kindNoBuildKnows",)");
+  WriteLegacyRecord(pages_directory, "legacy-empty-kind", R"("kind":"",)");
+
+  cppwiki::storage::FileDocumentRepository repository(
+      cppwiki::storage::FileDocumentRepositoryOptions{.storage_directory = storage_directory});
+
+  const auto expected = std::vector<std::pair<std::string, cppwiki::document::DocumentKind>>{
+      {"legacy-no-kind", cppwiki::document::DocumentKind::kWikiPage},
+      {"legacy-notebook", cppwiki::document::DocumentKind::kJupyterNotebook},
+      {"legacy-canvas", cppwiki::document::DocumentKind::kExcalidrawCanvas},
+      {"legacy-board", cppwiki::document::DocumentKind::kProjectBoard},
+      {"legacy-task", cppwiki::document::DocumentKind::kTask},
+      {"legacy-retired-kind", cppwiki::document::DocumentKind::kWikiPage},
+      {"legacy-empty-kind", cppwiki::document::DocumentKind::kWikiPage},
+  };
+
+  for (const auto& [id, kind] : expected) {
+    const auto loaded = repository.LoadDocument(id);
+    Require(loaded.document.has_value(),
+            std::string("a record written by an earlier version should load: ") + id + " -> " +
+                (loaded.error ? loaded.error->message : "<no error reported>"));
+    Require(loaded.document->metadata.kind == kind,
+            "a record should load with the kind it was written with");
+
+    Require(!repository.SaveDocument(*loaded.document).error,
+            "a loaded legacy record should save again");
+    const auto stored_key = "\"kind\":\"" + cppwiki::document::ToDocumentKindKey(kind) + "\"";
+    Require(ReadStoredRecord(pages_directory, id).find(stored_key) != std::string::npos,
+            "saving a legacy record should write its kind with the same key as before");
+  }
+
+  const auto listed = repository.ListDocuments();
+  Require(!listed.error, "legacy records should be listed");
+  for (const auto& [id, kind] : expected) {
+    const auto found = std::find_if(listed.documents.begin(), listed.documents.end(),
+                                    [&](const auto& summary) { return summary.id == id; });
+    Require(found != listed.documents.end() && found->kind == kind,
+            "a legacy record should be listed with the kind it was written with");
+  }
+
+  std::filesystem::remove_all(storage_directory);
+}
+
 // Issue #165: trashed_at is a plain metadata field, so it must round-trip through the file
 // repository like any other PageMetadata field, and ListDocuments()'s summaries must reflect it
 // -- both are what let the bridge layer implement soft-delete/restore purely via
@@ -881,6 +971,7 @@ auto TestFileRepositoryRoundTripsPageRelationArtifactKind() -> void {
 auto main() -> int {
   TestFileRepositoryPersistsDocumentsAndConflicts();
   TestFileRepositoryRoundTripsDocumentKind();
+  TestFileRepositoryLoadsRecordsWrittenBeforeTheKindRegistry();
   TestFileRepositoryRoundTripsTrashedAt();
   TestFileRepositoryRoundTripsNonWikiPageRawSnapshotContent();
   TestFileRepositoryCompletesInterruptedWriteFromTempFile();

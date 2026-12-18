@@ -37,6 +37,7 @@
 #include "core/constants.h"
 #include "core/qt_string.h"
 #include "gui/coming_soon_widget.h"
+#include "gui/document_file_exchange.h"
 #include "gui/main_window_helpers.h"
 #include "gui/merge/conflict_merge_dialog.h"
 #include "gui/page.h"
@@ -1060,12 +1061,13 @@ void MainWindow::UpdateFileActionsUi(document::DocumentKind kind, bool has_docum
     return;
   }
 
-  // Export operates on the currently open document — wiki pages have no export concept, and
-  // neither does "no document selected", so hide it entirely rather than merely disabling it
-  // (issue #96). Import (issue #102 follow-up) always creates a brand new document instead, so
-  // its visibility no longer depends on `kind`/`has_document`/`editable` at all — see where it's
-  // constructed in BuildUi().
-  const bool export_applicable = has_document && kind != document::DocumentKind::kWikiPage;
+  // Export operates on the currently open document, so it needs a kind with a file form: a wiki
+  // page has none, and neither does "no document selected", hence hiding it entirely rather than
+  // merely disabling it (issue #96). Import (issue #102 follow-up) always creates a brand new
+  // document instead, so its visibility no longer depends on `kind`/`has_document`/`editable` at
+  // all — see where it's constructed in BuildUi().
+  const bool export_applicable =
+      has_document && !gui::document_file_exchange::FileExtensionForKind(kind).isEmpty();
   export_action_->setVisible(export_applicable);
   // PDF printing captures the web-rendered editor; the project board is a native Qt widget on a
   // separate stack page, so it is not covered by this action.
