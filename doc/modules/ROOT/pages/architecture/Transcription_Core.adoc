@@ -123,4 +123,5 @@ Component-level work tracked by the plugin-platform roadmap (issue #242):
 xref:architecture/Meeting_Call_Service.adoc[Meeting call service];
 . meeting document kind and transcript persistence — implemented in
 xref:architecture/Meeting_Document_and_Transcript.adoc[Meeting document and transcript];
-. summary pipeline and live prompter consuming transcript events.
+. summary pipeline and live prompter consuming transcript events — implemented in
+xref:architecture/Meeting_Summary_and_Prompter.adoc[Meeting summary and live prompter].

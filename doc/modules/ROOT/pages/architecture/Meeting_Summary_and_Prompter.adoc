@@ -1,0 +1,219 @@
+= Meeting Summary and Live Prompter
+
+:toc:
+:toclevels: 3
+
+*Status:* Implemented as a core pipeline module plus a summary service plugin and a native
+live-prompter view plugin; the call-start UI and the generic shell slot mount are follow-ups.
+
+== Purpose
+
+W1 step 4 (issue #250) ports Sessio's summary and live-prompter pipelines into CppWiki as
+plugins that consume transcript events instead of owning the transcript. The meeting text and
+evidence ids still live in the meeting document
+(xref:architecture/Meeting_Document_and_Transcript.adoc[Meeting document and transcript]); the
+two plugins below only read call/transcript events and attach or display derived output.
+
+Source base: Sessio `codex/151-call-prompter` at `8d09bba6`, specifically `summary_pipeline`,
+`live_points_pipeline`, `prompter_pipeline`, `notes_common`, `cloud_engine` and the calls
+prompt resources. The Qt/C++ code was ported to `cppwiki::prompter` and keeps the same fixed
+schemas, limits, prompts and evidence rules.
+
+== Core module (`src/prompter/`)
+
+`cppwiki_prompter` is an engine-agnostic static library. It talks to a `PrompterEngine`:
+
+[source,cpp]
+----
+class PrompterEngine {
+ public:
+  virtual QJsonValue generate(system_prompt, payload_json, schema_json) = 0;
+  virtual void cancel() = 0;
+};
+----
+
+The platform supplies an `EngineFactory`; plugins never hold an API key or provider URL.
+`cloud_engine` is the ported OpenAI-compatible chat-completions client (JSON-schema
+constrained decoding, one retry, fixed failure codes). `prompter_engine.h` also defines the
+interfaces used by future local LiteRT/Gemma engines.
+
+=== Summary protocol (format 2)
+
+`processSummary(utterances, context, generate)` implements the meeting summary over a finished
+call transcript:
+
+* Each transcript chunk gets one leaf call: a note and the chunk's key points, tasks and open
+  questions, with every item citing 1-8 evidence ids from that chunk.
+* Leaf replies are schema-validated and evidence-checked; a rejected leaf is retried once as two
+  halves, and a failing half is skipped. Parallel leaf calls are supported.
+* Lists are merged in call order without a model; duplicates collapse and over-limit lists keep
+  items spread across the call. The overview is written from chunk notes (reduced in groups);
+  a rejected overview call falls back to joined notes.
+* Tasks equal to an accepted agreement are dropped (case, spacing and final punctuation ignored);
+  dates come only from a calendar built from the call date.
+* Empty input returns an empty format-2 summary without calling a model — the honest "not enough
+  data" result.
+
+The output shape is:
+
+[source,json]
+----
+{
+  "format": 2,
+  "overview": {"text": "...", "evidence_ids": ["..."]},
+  "key_points": [{"text": "...", "evidence_ids": ["..."]}],
+  "tasks": [{"text": "...", "evidence_ids": ["..."],
+             "meeting": false, "date": "2026-10-29", "time": "15:00"}],
+  "open_questions": [{"text": "...", "evidence_ids": ["..."]}]
+}
+----
+
+Limits: overview <= 1000, <= 10 key points of <= 120, <= 8 tasks of <= 160, <= 5 open
+questions of <= 160 UTF-16 units, with 1-8 unique citations per non-empty item.
+
+=== Live points protocol
+
+`processLivePoints(new_utterances, known_points, generate)` processes only phrases after the
+last successful run. It returns 0-3 key points per chunk (`text` <= 80, citing 1-8 unique ids of
+that chunk); known point texts are reference only, never citable sources. A failed chunk is
+skipped and a run where every chunk fails throws `invalid notes output`. Empty input calls no
+model.
+
+=== Protocol-1 request contract
+
+`processRequest(request, generate)` keeps Sessio's agreement extraction/matching/deadline
+protocol: identity fields (`protocol_version`, `request_id`, `session_generation`,
+`ledger_revision`), source and speaker preflight, rejections, candidate matching, resolution,
+unresolved cancel events and deadline suggestions. Every event is an evidence-checked proposal;
+foreign evidence or a speaker not present in the request is rejected rather than confirmed.
+
+=== Generation-based cancellation
+
+`GenerationRunner` owns one private worker thread and one engine per run. Starting a run
+increments the generation, cancels the current engine, replaces the pending job and suppresses
+results from any older generation. `cancel()` does the same without starting a new run. The
+caller-supplied result handler runs only while its generation is current, so cancelled or
+superseded outputs never reach the meeting record or the prompter view.
+
+== Summary plugin: `cppwiki.meeting.summary`
+
+Tier A service plugin (`src/plugins/meeting_summary/`). Manifest permissions:
+
+* subscribe: `meeting.call.state.v1`, `meeting.transcript.phrase.v1`,
+  `meeting.summary.command.v1`
+* publish: `meeting.summary.state.v1`
+
+It collects each call's phrases into summary utterances while the call runs. On `idle` it runs
+the summary pipeline on the worker thread and attaches the complete summary through
+`MeetingRecorder::SetSummary()`; on `failed` it drops the transcript. The summary is stored in
+the meeting document's `summary` field and validated there: citations must resolve to stored
+transcript phrases, and only a completed meeting may carry a summary. An empty transcript
+produces an empty format-2 summary and the state `insufficient_data` without invoking the model.
+
+Commands on `meeting.summary.command.v1`:
+
+[source,json]
+----
+{"action": "summarize", "call_id": "call-..."}
+{"action": "cancel", "call_id": "call-..."}   // call_id may be empty for the current run
+----
+
+State events on `meeting.summary.state.v1`:
+
+[source,json]
+----
+{"call_id": "call-...", "generation": 3,
+ "state": "running | completed | insufficient_data | failed | cancelled",
+ "error": ""}
+----
+
+Starting a new summary run (idle auto-run, a new `summarize` command, or a new call for the same
+id) cancels the previous run. Only a successful, current-generation result calls `SetSummary`;
+cancellation or restart therefore leaves no partial summary attached.
+
+== Live-prompter plugin: `cppwiki.meeting.prompter`
+
+Tier A view plugin (`src/plugins/live_prompter/`) contributing a native `page.side-panel`
+view named "Live prompter". Manifest permissions:
+
+* subscribe: `meeting.call.state.v1`, `meeting.transcript.phrase.v1`,
+  `meeting.prompter.command.v1`
+* publish: `meeting.prompter.hint.v1`
+
+Queue/backpressure policy, declared in `LivePrompterPluginDependencies` and documented in the
+plugin header:
+
+* the phrase-event handler only appends to a bounded FIFO and wakes a worker; it never waits
+  for a model call;
+* when the FIFO is full the oldest phrase is dropped (newest wins) and counted;
+* up to 6 phrases or 300 ms of speech form one batch/run;
+* at most 20 hints are kept, then the oldest is dropped.
+
+`processLivePoints` runs off the event executor on a `GenerationRunner` worker. The native
+`PrompterPanel` polls the thread-safe hint state at a short interval (50 ms) rather than being
+touched from the worker thread, so a slow model cannot block transcription or the GUI. Hints are
+ephemeral view state and are not written into the meeting record.
+
+Commands on `meeting.prompter.command.v1`:
+
+[source,json]
+----
+{"action": "cancel", "call_id": "call-..."}
+{"action": "reset", "call_id": "call-..."}
+----
+
+`cancel` cancels the current run and clears queued phrases; `reset` also clears the displayed
+hints. Hint events on `meeting.prompter.hint.v1`:
+
+[source,json]
+----
+{"call_id": "call-...", "generation": 7,
+ "hints": [{"text": "Send the report by Friday",
+            "evidence_ids": ["call-...:host#1:0:1200"]}]}
+----
+
+== Platform wiring
+
+`Application` creates one `MeetingRecorder`, gives it to the summary plugin, and registers both
+plugins on the plugin host. The live prompter's native panel is created by the host display
+registry. The platform builds each plugin's `EngineFactory` from `ProgramSettings` (AI base URL
+and model) and the OS-keychain key cache (`AiApiKeyStore`); the key is never put in plugin code,
+plugin settings or the meeting document. `cloud_engine` appends `/chat/completions` to the
+resolved provider base URL and sends the pipeline schema verbatim as a strict JSON schema.
+
+The call-service event contract and its additive `workspace_id`/`meeting_title` fields remain in
+xref:architecture/Meeting_Call_Service.adoc[Meeting call service]; the summary/prompter topics
+above are defined next to it in `src/prompter/prompter_events.h`.
+
+== Evaluation
+
+`tests/prompter/fixtures/evaluation_scenarios.json` is a recorded fixture set (no live calls):
+
+* `summary_quality` — leaf/overview generation produces the expected overview, key points and
+  task, and every citation resolves to a recorded phrase;
+* `false_confirmation_agreement_filter` — a task repeating an accepted agreement is dropped;
+* `honest_no_data` — an empty transcript yields empty format 2 and zero model calls;
+* `false_confirmation_protocol_source` — an extracted event naming a non-speaker is rejected.
+
+`cppwiki_prompter_evaluation_tests` runs the fixture set through the ported pipelines.
+
+== Tests
+
+* `cppwiki_summary_pipeline_tests` and `cppwiki_live_points_pipeline_tests` — the ported Sessio
+  pipeline scenarios (limits, evidence checks, retries, chunking, cancellation, parallelism).
+* `cppwiki_meeting_summary_plugin_tests` — event-driven summary attach, empty-data honesty,
+  citation rejection, cancel and restart without partial summaries.
+* `cppwiki_live_prompter_plugin_tests` — hints to the native panel, generation ids, bounded
+  queue drop count, and a blocked model not blocking transcript publication.
+* `cppwiki_prompter_evaluation_tests` — the recorded evaluation scenarios above.
+* `cppwiki_prompter_generation_runner_tests` — generation cancellation at the worker contract.
+
+== Follow-ups / limitations
+
+* The call/prompter panel's general shell slot mount is not part of this slice; the native view
+  is registered and exercised through the plugin host/display registry.
+* Only the OpenAI-compatible engine is ported; the local LiteRT/Gemma engine and its model store
+  integration remain future work.
+* The summary plugin's agreement list is empty until a future prompter protocol consumer supplies
+  accepted agreements; the filter itself is implemented and tested in the pipeline.
+* Live hints are not persisted; only the completed summary is attached to the meeting record.

@@ -3,8 +3,9 @@
 :toc:
 :toclevels: 3
 
-*Status:* Implemented as a built-in document kind, a recorder and a read-only native view; the call
-UI and the summary/prompter consumers are follow-ups.
+*Status:* Implemented as a built-in document kind, a recorder, a read-only native view and the
+optional summary section consumed by the
+xref:architecture/Meeting_Summary_and_Prompter.adoc[summary plugin]; the call UI is a follow-up.
 
 == Purpose
 
@@ -122,6 +123,16 @@ conflict is handled by the normal document conflict flow.
 A meeting is a normal page in its workspace, so an `ArtifactRelation` (`PageRelation`) can link it
 to a task in the same workspace; the meeting's `workspace_id` is recorded on the document.
 
+== Summary field
+
+A completed meeting may carry a format-2 `summary` object produced by the summary plugin
+(xref:architecture/Meeting_Summary_and_Prompter.adoc[Meeting summary and live prompter]). It is
+validated together with the transcript: every evidence id must resolve to a stored phrase, and
+only a completed meeting may carry a summary. The summary is omitted from the snapshot until a
+summary run succeeds, so a cancelled or restarted run never leaves partial output. The read-only
+meeting view displays the summary above the transcript, and plain-text extraction includes the
+overview, key points, tasks and open questions after the transcript.
+
 == Editor and plain text
 
 `MeetingRecordEditor` is the native read-only view attached in the GUI layer. It shows the title,
@@ -166,9 +177,10 @@ rtk ./build/debug/src/call/cppwiki-call \
 == Limitations and follow-ups
 
 * The meeting view is read-only; notes/editing are not part of this slice.
-* The call UI that chooses workspace/title and starts a call is #250; the harness supplies them for
-  now.
-* Summary and prompter consumers, evidence-aware citations in generated text, and conflict policy
-  for concurrent edits while a call is running are follow-ups.
+* The call UI that chooses workspace/title and starts a call is a follow-up; the harness supplies
+  them and the summary/prompter plugins consume its events.
+* Summary and prompter consumers are implemented in
+  xref:architecture/Meeting_Summary_and_Prompter.adoc[Meeting summary and live prompter]; conflict
+  policy for concurrent edits while a call is running remains a follow-up.
 * Audio recording attachment reuse is not implemented yet; if recordings are kept they must use the
   existing attachment pipeline.

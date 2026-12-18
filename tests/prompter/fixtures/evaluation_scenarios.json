@@ -1,0 +1,94 @@
+{
+  "scenarios": [
+    {
+      "name": "summary_quality",
+      "type": "summary",
+      "call_date": "2026-10-29",
+      "agreements": [],
+      "transcript": [
+        {"id": "p1", "speaker": "Dana", "text": "We need to send the report by Friday.", "start_ms": 0, "end_ms": 2000},
+        {"id": "p2", "speaker": "Alice", "text": "I will send the report by Friday.", "start_ms": 2000, "end_ms": 4000}
+      ],
+      "leaf_reply": {
+        "note": {"text": "The team will send the report by Friday.", "evidence_ids": ["p1"]},
+        "key_points": [{"text": "Send the report by Friday", "evidence_ids": ["p1", "p2"]}],
+        "tasks": [{"text": "Send the report", "evidence_ids": ["p2"], "meeting": false, "date": "", "time": ""}],
+        "open_questions": []
+      },
+      "overview_reply": {
+        "overview": {"text": "Overview: the report goes out on Friday.", "evidence_ids": ["p1"]}
+      },
+      "expect": {
+        "overview_contains": "report goes out on Friday",
+        "key_points": ["Send the report by Friday"],
+        "tasks": ["Send the report"],
+        "open_questions": []
+      }
+    },
+    {
+      "name": "false_confirmation_agreement_filter",
+      "type": "summary",
+      "call_date": "2026-10-29",
+      "agreements": ["Send the report by Friday"],
+      "transcript": [
+        {"id": "p1", "speaker": "Dana", "text": "Can you send the report by Friday?", "start_ms": 0, "end_ms": 2000},
+        {"id": "p2", "speaker": "Alice", "text": "Yes, I will send the report by Friday.", "start_ms": 2000, "end_ms": 4000}
+      ],
+      "leaf_reply": {
+        "note": {"text": "Alice will send the report by Friday.", "evidence_ids": ["p2"]},
+        "key_points": [{"text": "Alice sends the report by Friday", "evidence_ids": ["p2"]}],
+        "tasks": [{"text": "Send the report by Friday.", "evidence_ids": ["p2"], "meeting": false, "date": "", "time": ""}],
+        "open_questions": []
+      },
+      "overview_reply": {
+        "overview": {"text": "Overview: Alice will send the report by Friday.", "evidence_ids": ["p2"]}
+      },
+      "expect": {
+        "overview_contains": "Alice will send",
+        "key_points": ["Alice sends the report by Friday"],
+        "tasks": [],
+        "open_questions": []
+      }
+    },
+    {
+      "name": "honest_no_data",
+      "type": "summary",
+      "call_date": "2026-10-29",
+      "agreements": [],
+      "transcript": [],
+      "expect": {
+        "model_calls": 0,
+        "overview": "",
+        "key_points": [],
+        "tasks": [],
+        "open_questions": []
+      }
+    },
+    {
+      "name": "false_confirmation_protocol_source",
+      "type": "protocol",
+      "request": {
+        "protocol_version": 1,
+        "request_id": 11,
+        "session_generation": 1,
+        "ledger_revision": 0,
+        "call_date": "2026-10-29",
+        "utterances": [
+          {"id": "u1", "speaker": "Dana", "text": "I will send the report."},
+          {"id": "u2", "speaker": "Alice", "text": "Okay."}
+        ],
+        "candidates": []
+      },
+      "replies": [
+        {"events": [
+          {"kind": "accept", "participants": ["Dana", "Bob"], "action": "Send the report",
+           "evidence_ids": ["u1"], "meeting": false, "date": "", "time": ""}
+        ]}
+      ],
+      "expect": {
+        "events_empty": true,
+        "rejected_nonempty": true
+      }
+    }
+  ]
+}

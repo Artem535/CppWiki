@@ -153,6 +153,39 @@ class MeetingRecorder::Impl final : public std::enable_shared_from_this<Impl> {
     return TransitionLocked(found->second, state, reason, error);
   }
 
+  auto SetSummary(const std::string& call_id, const QJsonObject& summary, std::string* error)
+      -> bool {
+    std::lock_guard lock(mutex_);
+    const auto found = meetings_.find(call_id);
+    if (found == meetings_.end()) {
+      if (error != nullptr) {
+        *error = "No meeting document is being recorded for call '" + call_id + "'.";
+      }
+      return false;
+    }
+    auto& meeting = found->second;
+    if (meeting.document.state != document::MeetingLifecycleState::kCompleted) {
+      if (error != nullptr) {
+        *error = "A summary can only be attached to a completed meeting.";
+      }
+      return false;
+    }
+    std::string validation_error;
+    if (!document::ValidateMeetingSummary(meeting.document, summary, &validation_error)) {
+      if (error != nullptr) {
+        *error = validation_error;
+      }
+      return false;
+    }
+    const auto previous_summary = meeting.document.summary;
+    meeting.document.summary = summary;
+    if (!SaveMeetingLocked(meeting, true, error)) {
+      meeting.document.summary = previous_summary;
+      return false;
+    }
+    return true;
+  }
+
   [[nodiscard]] auto DocumentIdForCall(const std::string& call_id) const
       -> std::optional<std::string> {
     std::lock_guard lock(mutex_);
@@ -625,6 +658,11 @@ auto MeetingRecorder::AppendPhrase(const std::string& call_id,
 auto MeetingRecorder::SetState(const std::string& call_id, document::MeetingLifecycleState state,
                                const std::string& reason, std::string* error) -> bool {
   return impl_->SetState(call_id, state, reason, error);
+}
+
+auto MeetingRecorder::SetSummary(const std::string& call_id, const QJsonObject& summary,
+                                 std::string* error) -> bool {
+  return impl_->SetSummary(call_id, summary, error);
 }
 
 auto MeetingRecorder::DocumentIdForCall(const std::string& call_id) const

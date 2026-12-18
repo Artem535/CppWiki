@@ -1339,3 +1339,79 @@ add_test(
   NAME cppwiki_meeting_record_editor_tests
   COMMAND cppwiki_meeting_record_editor_tests
 )
+
+add_executable(cppwiki_summary_pipeline_tests
+  prompter/summary_pipeline_tests.cc
+)
+target_include_directories(cppwiki_summary_pipeline_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_summary_pipeline_tests PRIVATE cppwiki_prompter)
+cppwiki_apply_common_options(cppwiki_summary_pipeline_tests)
+add_test(NAME cppwiki_summary_pipeline_tests COMMAND cppwiki_summary_pipeline_tests)
+
+add_executable(cppwiki_live_points_pipeline_tests
+  prompter/live_points_pipeline_tests.cc
+)
+target_include_directories(cppwiki_live_points_pipeline_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_live_points_pipeline_tests PRIVATE cppwiki_prompter)
+cppwiki_apply_common_options(cppwiki_live_points_pipeline_tests)
+add_test(NAME cppwiki_live_points_pipeline_tests COMMAND cppwiki_live_points_pipeline_tests)
+
+add_executable(cppwiki_meeting_summary_plugin_tests
+  prompter/meeting_summary_plugin_test.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.h
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.h
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.h
+  ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
+)
+target_include_directories(cppwiki_meeting_summary_plugin_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_meeting_summary_plugin_tests
+  PRIVATE
+    cppwiki_plugin_meeting_summary
+    cppwiki_meeting
+    cppwiki_document
+    cppwiki_plugins
+    cppwiki_prompter
+    Qt6::Core
+    spdlog::spdlog
+    reflectcpp::reflectcpp
+)
+cppwiki_apply_common_options(cppwiki_meeting_summary_plugin_tests)
+add_test(NAME cppwiki_meeting_summary_plugin_tests COMMAND cppwiki_meeting_summary_plugin_tests)
+
+add_executable(cppwiki_live_prompter_plugin_tests
+  prompter/live_prompter_plugin_test.cc
+)
+target_include_directories(cppwiki_live_prompter_plugin_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_live_prompter_plugin_tests
+  PRIVATE
+    cppwiki_plugin_live_prompter
+    cppwiki_plugins
+    cppwiki_prompter
+    Qt6::Core
+    Qt6::Widgets
+)
+cppwiki_apply_common_options(cppwiki_live_prompter_plugin_tests)
+add_test(NAME cppwiki_live_prompter_plugin_tests COMMAND cppwiki_live_prompter_plugin_tests)
+
+add_executable(cppwiki_prompter_evaluation_tests
+  prompter/prompter_evaluation_test.cc
+)
+target_include_directories(cppwiki_prompter_evaluation_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(cppwiki_prompter_evaluation_tests
+  PRIVATE
+    CPPWIKI_PROMPTER_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/prompter/fixtures"
+)
+target_link_libraries(cppwiki_prompter_evaluation_tests PRIVATE cppwiki_prompter)
+cppwiki_apply_common_options(cppwiki_prompter_evaluation_tests)
+add_test(NAME cppwiki_prompter_evaluation_tests COMMAND cppwiki_prompter_evaluation_tests)
+
+add_executable(cppwiki_prompter_generation_runner_tests
+  prompter/generation_runner_test.cc
+)
+target_include_directories(cppwiki_prompter_generation_runner_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_prompter_generation_runner_tests PRIVATE cppwiki_prompter)
+cppwiki_apply_common_options(cppwiki_prompter_generation_runner_tests)
+add_test(NAME cppwiki_prompter_generation_runner_tests COMMAND cppwiki_prompter_generation_runner_tests)

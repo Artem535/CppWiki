@@ -26,7 +26,13 @@ namespace cppwiki::meeting {
 class MeetingRecorder;
 }  // namespace cppwiki::meeting
 
+namespace cppwiki::auth {
+class AiApiKeyStore;
+}  // namespace cppwiki::auth
+
 namespace cppwiki {
+
+struct PrompterKeyCache;
 
 class Application final {
  public:
@@ -48,7 +54,10 @@ class Application final {
   std::unique_ptr<sync::SyncService> document_sync_service_;
   std::unique_ptr<plugins::ThreadExecutor> plugin_executor_;
   std::unique_ptr<plugins::PluginHost> plugin_host_;
-  std::unique_ptr<meeting::MeetingRecorder> meeting_recorder_;
+  std::shared_ptr<meeting::MeetingRecorder> meeting_recorder_;
+  std::unique_ptr<auth::AiApiKeyStore> prompter_key_store_;
+  std::shared_ptr<PrompterKeyCache> prompter_key_cache_;
+  bool prompter_plugins_registered_ = false;
   std::unique_ptr<AppContext> context_;
   MainWindow main_window_;
 };

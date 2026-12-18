@@ -30,6 +30,7 @@ enum class ValidationErrorCode : std::uint8_t {
   // documented shape.
   kInvalidMeetingMetadata,
   kInvalidTranscriptPhrase,
+  kInvalidSummary,
 };
 
 [[nodiscard]] auto ToString(ValidationErrorCode code) -> std::string;
@@ -64,8 +65,8 @@ class DocumentValidator {
 
   // Validates `snapshot_json` with the validator of `kind`, as registered in the default
   // DocumentKindRegistry.
-  [[nodiscard]] static Result ParseAndValidateSnapshot(
-      const QByteArray& snapshot_json, DocumentKind kind = DocumentKind::kWikiPage);
+  [[nodiscard]] static Result ParseAndValidateSnapshot(const QByteArray& snapshot_json,
+                                                       DocumentKind kind = DocumentKind::kWikiPage);
 };
 
 }  // namespace cppwiki::document

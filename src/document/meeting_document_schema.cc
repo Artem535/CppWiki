@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QRegularExpression>
 #include <QString>
 #include <algorithm>
 #include <cmath>
@@ -117,6 +118,151 @@ auto ParsePhrase(const QJsonValue& value, MeetingTranscriptPhrase* phrase, std::
   if (!ReadString(object.value(QStringLiteral("text")), &phrase->text)) {
     *error = "A transcript phrase must have a text string.";
     return false;
+  }
+  return true;
+}
+
+auto CheckEvidenceIds(const QJsonValue& value, const std::set<std::string>& allowed,
+                      bool allow_empty, const std::string& where, std::string* error) -> bool {
+  if (!value.isArray()) {
+    *error = where + " must have an evidence_ids array.";
+    return false;
+  }
+  const auto ids = value.toArray();
+  if (ids.isEmpty()) {
+    if (!allow_empty) {
+      *error = where + " must cite at least one evidence id.";
+      return false;
+    }
+    return true;
+  }
+  if (ids.size() > 8) {
+    *error = where + " may cite at most eight evidence ids.";
+    return false;
+  }
+  std::set<std::string> seen;
+  for (const auto& id : ids) {
+    if (!id.isString()) {
+      *error = where + " evidence ids must be strings.";
+      return false;
+    }
+    const auto text = id.toString().toStdString();
+    if (!seen.insert(text).second) {
+      *error = where + " evidence ids must be unique.";
+      return false;
+    }
+    if (!allowed.contains(text)) {
+      *error = where + " cites an evidence id that is not in its transcript: " + text;
+      return false;
+    }
+  }
+  return true;
+}
+
+auto CheckSummaryTextItem(const QJsonValue& value, int max_length, bool allow_empty,
+                          const std::set<std::string>& allowed, const std::string& where,
+                          std::string* error) -> bool {
+  if (!value.isObject()) {
+    *error = where + " must be an object.";
+    return false;
+  }
+  const auto object = value.toObject();
+  if (!object.value(QStringLiteral("text")).isString()) {
+    *error = where + " must have a text string.";
+    return false;
+  }
+  const auto text = object.value(QStringLiteral("text")).toString();
+  if (text.size() > max_length) {
+    *error = where + " text is too long.";
+    return false;
+  }
+  if (text.trimmed().isEmpty()) {
+    if (!allow_empty) {
+      *error = where + " text must not be empty.";
+      return false;
+    }
+    const auto ids = object.value(QStringLiteral("evidence_ids"));
+    if (!ids.isArray() || !ids.toArray().isEmpty()) {
+      *error = where + " must have empty evidence_ids when its text is empty.";
+      return false;
+    }
+    return true;
+  }
+  return CheckEvidenceIds(object.value(QStringLiteral("evidence_ids")), allowed, false, where,
+                          error);
+}
+
+auto CheckTaskItem(const QJsonValue& value, const std::set<std::string>& allowed,
+                   const std::string& where, std::string* error) -> bool {
+  if (!CheckSummaryTextItem(value, 160, false, allowed, where, error)) {
+    return false;
+  }
+  const auto object = value.toObject();
+  if (!object.value(QStringLiteral("meeting")).isBool()) {
+    *error = where + " must have a boolean meeting field.";
+    return false;
+  }
+  if (!object.value(QStringLiteral("date")).isString() ||
+      !object.value(QStringLiteral("time")).isString()) {
+    *error = where + " must have date and time strings.";
+    return false;
+  }
+  const auto date = object.value(QStringLiteral("date")).toString();
+  const auto time = object.value(QStringLiteral("time")).toString();
+  static const QRegularExpression date_pattern(QStringLiteral(R"(^\d{4}-\d{2}-\d{2}$)"));
+  static const QRegularExpression time_pattern(
+      QStringLiteral(R"(^([01][0-9]|2[0-3]):[0-5][0-9]$)"));
+  if (!date.isEmpty() && !date_pattern.match(date).hasMatch()) {
+    *error = where + " has an invalid date.";
+    return false;
+  }
+  if (!time.isEmpty() && !time_pattern.match(time).hasMatch()) {
+    *error = where + " has an invalid time.";
+    return false;
+  }
+  return true;
+}
+
+auto ValidateSummaryObject(const QJsonObject& summary, const std::set<std::string>& allowed,
+                           std::string* error) -> bool {
+  const auto format = summary.value(QStringLiteral("format"));
+  if (!format.isDouble() || format.toInteger() != 2) {
+    *error = "A meeting summary must have format 2.";
+    return false;
+  }
+  if (!CheckSummaryTextItem(summary.value(QStringLiteral("overview")), 1000, true, allowed,
+                            "The summary overview", error)) {
+    return false;
+  }
+  const auto points = summary.value(QStringLiteral("key_points"));
+  if (!points.isArray() || points.toArray().size() > 10) {
+    *error = "A meeting summary may have at most ten key points.";
+    return false;
+  }
+  for (const auto& point : points.toArray()) {
+    if (!CheckSummaryTextItem(point, 120, false, allowed, "A key point", error)) {
+      return false;
+    }
+  }
+  const auto tasks = summary.value(QStringLiteral("tasks"));
+  if (!tasks.isArray() || tasks.toArray().size() > 8) {
+    *error = "A meeting summary may have at most eight tasks.";
+    return false;
+  }
+  for (const auto& task : tasks.toArray()) {
+    if (!CheckTaskItem(task, allowed, "A summary task", error)) {
+      return false;
+    }
+  }
+  const auto questions = summary.value(QStringLiteral("open_questions"));
+  if (!questions.isArray() || questions.toArray().size() > 5) {
+    *error = "A meeting summary may have at most five open questions.";
+    return false;
+  }
+  for (const auto& question : questions.toArray()) {
+    if (!CheckSummaryTextItem(question, 160, false, allowed, "An open question", error)) {
+      return false;
+    }
   }
   return true;
 }
@@ -235,6 +381,23 @@ auto ParseMeetingDocumentImpl(const QByteArray& snapshot_json) -> MeetingParseOu
     document.phrases.push_back(std::move(phrase));
   }
 
+  const auto summary_value = root.value(QStringLiteral("summary"));
+  if (!summary_value.isUndefined() && !summary_value.isNull()) {
+    if (!summary_value.isObject()) {
+      return MakeParseError(ValidationErrorCode::kInvalidSummary,
+                            "A meeting record summary must be an object.");
+    }
+    std::string summary_error;
+    if (!ValidateSummaryObject(summary_value.toObject(), evidence_ids, &summary_error)) {
+      return MakeParseError(ValidationErrorCode::kInvalidSummary, std::move(summary_error));
+    }
+    if (document.state != MeetingLifecycleState::kCompleted) {
+      return MakeParseError(ValidationErrorCode::kInvalidSummary,
+                            "A meeting summary requires a completed meeting.");
+    }
+    document.summary = summary_value.toObject();
+  }
+
   return MeetingParseOutcome{.document = std::move(document), .error = std::nullopt};
 }
 
@@ -329,6 +492,9 @@ auto SerializeMeetingDocument(const MeetingDocument& document) -> QByteArray {
   root.insert(QStringLiteral("title"), JsonString(document.title));
   root.insert(QStringLiteral("meeting"), meeting);
   root.insert(QStringLiteral("transcript"), transcript);
+  if (document.summary) {
+    root.insert(QStringLiteral("summary"), *document.summary);
+  }
   return QJsonDocument(root).toJson(QJsonDocument::Compact);
 }
 
@@ -346,6 +512,15 @@ auto ParseMeetingDocument(std::string_view snapshot_json, MeetingDocument* docum
     *document = std::move(*outcome.document);
   }
   return true;
+}
+
+auto ValidateMeetingSummary(const MeetingDocument& document, const QJsonObject& summary,
+                            std::string* error) -> bool {
+  std::set<std::string> evidence_ids;
+  for (const auto& phrase : document.phrases) {
+    evidence_ids.insert(phrase.evidence_id);
+  }
+  return ValidateSummaryObject(summary, evidence_ids, error);
 }
 
 auto MakeEmptyMeetingSnapshot(std::string_view document_id, std::string_view title) -> QByteArray {
@@ -431,6 +606,34 @@ auto MeetingPlainTextFromSnapshot(const QByteArray& snapshot_json) -> std::strin
   for (const auto& phrase : document.phrases) {
     out << '[' << phrase.start_ms << '-' << phrase.end_ms << " ms] " << phrase.speaker_name << ": "
         << phrase.text << '\n';
+  }
+  if (document.summary) {
+    const auto summary = *document.summary;
+    const auto item_text = [](const QJsonValue& value) {
+      return value.toObject().value(QStringLiteral("text")).toString().toStdString();
+    };
+    const auto overview = item_text(summary.value(QStringLiteral("overview")));
+    if (!overview.empty()) {
+      out << "Summary: " << overview << '\n';
+    }
+    for (const auto& point : summary.value(QStringLiteral("key_points")).toArray()) {
+      const auto text = item_text(point);
+      if (!text.empty()) {
+        out << "Key point: " << text << '\n';
+      }
+    }
+    for (const auto& task : summary.value(QStringLiteral("tasks")).toArray()) {
+      const auto text = item_text(task);
+      if (!text.empty()) {
+        out << "Task: " << text << '\n';
+      }
+    }
+    for (const auto& question : summary.value(QStringLiteral("open_questions")).toArray()) {
+      const auto text = item_text(question);
+      if (!text.empty()) {
+        out << "Open question: " << text << '\n';
+      }
+    }
   }
   return out.str();
 }

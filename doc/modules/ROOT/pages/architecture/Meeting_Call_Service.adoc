@@ -15,7 +15,8 @@ core], and publishes transcribed phrases on the plugin event bus.
 It is W1 step 2 of the plugin-platform roadmap (issue #242, tracked by #248). The call state and
 phrase events are consumed by the meeting recorder described in
 xref:architecture/Meeting_Document_and_Transcript.adoc[Meeting document and transcript] (issue
-#249); the prompter panel is #250.
+#249); the summary and live-prompter plugins are described in
+xref:architecture/Meeting_Summary_and_Prompter.adoc[Meeting summary and live prompter] (#250).
 
 Source base: Sessio `codex/151-call-prompter` at `8d09bba6`, audio parts of
 `src/video/audio_capture_adapter.*`, `src/video/audio_chunker.*`, `src/video/audio_sink.h`,
@@ -37,11 +38,14 @@ The module provides:
 It does not provide:
 
 * video, screen share or remote audio playout;
-* transcript persistence, meeting documents, summaries or the live prompter;
+* transcript persistence, meeting documents, summaries or the live prompter themselves (the
+  meeting recorder and the summary/live-prompter plugins consume these events; see
+  xref:architecture/Meeting_Document_and_Transcript.adoc[Meeting document and transcript] and
+  xref:architecture/Meeting_Summary_and_Prompter.adoc[Meeting summary and live prompter]);
 * token issuance, token storage or secret handling — the caller supplies the LiveKit URL and token
   with the start command, and the service keeps them only for the active call and never logs them;
-* the desktop shell UI for starting calls (the shell registers the plugin and receives meeting
-  records, but the call/prompter panel arrives with #250).
+* the desktop shell UI for starting calls (the shell registers the plugin, the meeting recorder
+  and the summary/live-prompter plugins, but choosing a call and starting it is a follow-up).
 
 == Module layout
 

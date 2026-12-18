@@ -1,5 +1,7 @@
 #include "meeting/meeting_recorder.h"
 
+#include <QJsonArray>
+#include <QJsonObject>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -45,6 +47,24 @@ auto MakePhrase(std::string evidence_id, std::string track_id, document::Meeting
       .start_ms = start_ms,
       .end_ms = end_ms,
       .text = std::move(text),
+  };
+}
+
+auto MakeRecorderSummary() -> QJsonObject {
+  return QJsonObject{
+      {QStringLiteral("format"), 2},
+      {QStringLiteral("overview"),
+       QJsonObject{
+           {QStringLiteral("text"), QStringLiteral("Discussed the plan.")},
+           {QStringLiteral("evidence_ids"), QJsonArray{QStringLiteral("e-1")}},
+       }},
+      {QStringLiteral("key_points"),
+       QJsonArray{QJsonObject{
+           {QStringLiteral("text"), QStringLiteral("Plan approved")},
+           {QStringLiteral("evidence_ids"), QJsonArray{QStringLiteral("e-1")}},
+       }}},
+      {QStringLiteral("tasks"), QJsonArray{}},
+      {QStringLiteral("open_questions"), QJsonArray{}},
   };
 }
 
@@ -176,6 +196,8 @@ void TestMeetingRecorderPersistsMeetingDocumentAndProperties() {
               participants_value->values == std::vector<std::string>{"Alice", "Dana"},
           "participants should be derived from the transcript");
 
+  Require(!recorder.SetSummary("call-1", MakeRecorderSummary(), &error),
+          "a summary should not attach to a recording meeting");
   Require(recorder.SetState("call-1", document::MeetingLifecycleState::kCompleted, {}, &error),
           "the meeting should complete: " + error);
   loaded = repository->LoadDocument(*document_id);
@@ -192,6 +214,29 @@ void TestMeetingRecorderPersistsMeetingDocumentAndProperties() {
   Require(end_value != nullptr && !end_value->values.empty(),
           "the End time property should be set when the meeting completes");
   Require(values.values.size() >= 5, "all meeting properties should have values");
+
+  Require(recorder.SetSummary("call-1", MakeRecorderSummary(), &error),
+          "the completed meeting should accept a summary: " + error);
+  loaded = repository->LoadDocument(*document_id);
+  Require(loaded.document.has_value(), "the summarized meeting should load");
+  parsed = ParseDocument(*loaded.document);
+  Require(parsed.summary.has_value(), "the summary should be stored in the meeting document");
+  Require(recorder.DocumentIdForCall("call-1").has_value(),
+          "the meeting should remain mapped after its summary is attached");
+  auto bad_summary = MakeRecorderSummary();
+  auto overview = bad_summary.value(QStringLiteral("overview")).toObject();
+  overview.insert(QStringLiteral("evidence_ids"), QJsonArray{QStringLiteral("missing")});
+  bad_summary.insert(QStringLiteral("overview"), overview);
+  Require(!recorder.SetSummary("call-1", bad_summary, &error) &&
+              error.find("not in its transcript") != std::string::npos,
+          "a summary with a foreign citation should be rejected");
+  loaded = repository->LoadDocument(*document_id);
+  parsed = ParseDocument(*loaded.document);
+  Require(parsed.summary.has_value() && parsed.summary->value(QStringLiteral("overview"))
+                                                .toObject()
+                                                .value(QStringLiteral("text"))
+                                                .toString() == "Discussed the plan.",
+          "a rejected summary must not replace the stored one");
 
   // The task link is an ordinary PageRelation: a meeting is a normal page in its workspace.
   Require(repository
