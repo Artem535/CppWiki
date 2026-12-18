@@ -1159,3 +1159,61 @@ if (CPPWIKI_ENABLE_TRANSCRIPTION)
             ENVIRONMENT "CPPWIKI_MODELS_DIR=${CPPWIKI_MODELS_DIR}"
     )
 endif ()
+
+# Meeting call service (issue #248): the call/track/engine lifecycle against fake capture and
+# transport backends, and the service plugin's manifest/event plumbing through the plugin host.
+if (CPPWIKI_ENABLE_CALL_SERVICE AND CPPWIKI_ENABLE_TRANSCRIPTION)
+    add_executable(cppwiki_call_service_tests
+            call/call_service_test.cc
+            call/fake_call_backends.h
+    )
+
+    target_include_directories(cppwiki_call_service_tests
+            PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/tests
+            ${CMAKE_SOURCE_DIR}/tests/transcription
+    )
+
+    target_link_libraries(cppwiki_call_service_tests
+            PRIVATE
+            cppwiki_call
+            cppwiki_transcription
+    )
+
+    cppwiki_apply_common_options(cppwiki_call_service_tests)
+
+    add_test(
+            NAME cppwiki_call_service_tests
+            COMMAND cppwiki_call_service_tests
+    )
+
+    add_executable(cppwiki_call_service_plugin_tests
+            call/call_service_plugin_test.cc
+            call/fake_call_backends.h
+    )
+
+    target_include_directories(cppwiki_call_service_plugin_tests
+            PRIVATE
+            ${CMAKE_SOURCE_DIR}/src
+            ${CMAKE_SOURCE_DIR}/tests
+            ${CMAKE_SOURCE_DIR}/tests/transcription
+    )
+
+    target_link_libraries(cppwiki_call_service_plugin_tests
+            PRIVATE
+            cppwiki_call_service_plugin
+            cppwiki_call
+            cppwiki_plugins
+            cppwiki_transcription
+            Qt6::Core
+            spdlog::spdlog
+    )
+
+    cppwiki_apply_common_options(cppwiki_call_service_plugin_tests)
+
+    add_test(
+            NAME cppwiki_call_service_plugin_tests
+            COMMAND cppwiki_call_service_plugin_tests
+    )
+endif ()

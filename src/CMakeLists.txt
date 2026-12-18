@@ -685,6 +685,25 @@ if (CPPWIKI_ENABLE_TRANSCRIPTION AND (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD
     add_subdirectory(transcription)
 endif ()
 
+# Meeting call service (issue #248): capture + transport plugin, its CLI harness and the
+# transcript-phrase event contract. Separate targets so the core tests run without LiveKit or
+# Qt Multimedia while the app and harness wire the real backends.
+if (CPPWIKI_ENABLE_CALL_SERVICE AND CPPWIKI_ENABLE_TRANSCRIPTION AND (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS))
+    add_subdirectory(call)
+    if (CPPWIKI_BUILD_DESKTOP_APP)
+        target_link_libraries(cppwiki_app
+                PRIVATE
+                cppwiki_call_runtime
+        )
+        target_compile_definitions(cppwiki_app PRIVATE CPPWIKI_ENABLE_CALL_SERVICE=1)
+        set_property(TARGET cppwiki_app APPEND PROPERTY BUILD_RPATH
+                "${CMAKE_BINARY_DIR}/lib"
+                "${CPPWIKI_ONNXRUNTIME_LIB_DIR}"
+                "${CPPWIKI_LIVEKIT_LIB_DIR}"
+        )
+    endif ()
+endif ()
+
 # Native QTableView Table view for the Project board document kind (issue #117, part of the #113
 # umbrella). Standalone/not yet linked into cppwiki_app — see
 # gui/project_board/table/CMakeLists.txt. Kept as its own add_subdirectory() block, isolated from
