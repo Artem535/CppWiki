@@ -22,6 +22,10 @@ class PluginHost;
 class ThreadExecutor;
 }  // namespace cppwiki::plugins
 
+namespace cppwiki::meeting {
+class MeetingRecorder;
+}  // namespace cppwiki::meeting
+
 namespace cppwiki {
 
 class Application final {
@@ -44,6 +48,7 @@ class Application final {
   std::unique_ptr<sync::SyncService> document_sync_service_;
   std::unique_ptr<plugins::ThreadExecutor> plugin_executor_;
   std::unique_ptr<plugins::PluginHost> plugin_host_;
+  std::unique_ptr<meeting::MeetingRecorder> meeting_recorder_;
   std::unique_ptr<AppContext> context_;
   MainWindow main_window_;
 };

@@ -32,7 +32,8 @@ void Require(bool condition, std::string_view message) {
 
 // A DocumentKind value is only a borrowed view of a key, so the keys of the kinds registered
 // below must outlive them.
-const std::string kMeetingKey = "meeting";
+const std::string kMeetingKey = "meetingFixture";
+const std::string kUnknownKey = "unknownKind";
 const std::string kRecipeKey = "recipe";
 const std::string kChecklistKey = "checklist";
 
@@ -197,6 +198,7 @@ void TestBuiltInKeysAreUnchanged() {
       {document::DocumentKind::kOpenApiSpec, "openApiSpec"},
       {document::DocumentKind::kProjectBoard, "projectBoard"},
       {document::DocumentKind::kTask, "task"},
+      {document::DocumentKind::kMeeting, "meeting"},
   };
   for (const auto& [kind, key] : expected) {
     Require(kind.key() == key, "a built-in constant should carry its persisted key");
@@ -221,7 +223,8 @@ void TestBuiltInKeysAreUnchanged() {
 void TestDefaultRegistryHoldsTheBuiltInKindsInOrder() {
   const auto kinds = document::DocumentKindRegistry::Default().All();
   const auto keys = std::vector<std::string_view>{
-      "wikiPage", "jupyterNotebook", "excalidrawCanvas", "openApiSpec", "projectBoard", "task"};
+      "wikiPage", "jupyterNotebook", "excalidrawCanvas", "openApiSpec", "projectBoard",
+      "task",     "meeting"};
   Require(kinds.size() == keys.size(),
           "the default registry should hold exactly the built-in kinds");
   for (std::size_t index = 0; index < keys.size(); ++index) {
@@ -268,6 +271,20 @@ void TestBuiltInDescriptorsDescribeTheKindsAsHandledBefore() {
           "a notebook should export as .ipynb");
   Require(notebook->icon_resource_path == ":/cppwiki/icons/document-jupyter-notebook.svg",
           "the notebook icon should be unchanged");
+
+  const auto* meeting = registry.Find(document::DocumentKind::kMeeting);
+  Require(meeting != nullptr, "the meeting record kind should be registered");
+  Require(meeting->display_name == "Meeting record", "meeting display name should be set");
+  Require(!meeting->user_creatable, "a meeting record is created by calls, not by hand");
+  Require(meeting->payload == document::DocumentKindPayload::kRawJson,
+          "a meeting record should travel as raw JSON");
+  Require(meeting->validator != nullptr && meeting->plain_text != nullptr,
+          "a meeting record should have a validator and a plain-text extractor");
+  Require(meeting->file_exchange.export_extension.empty() &&
+              meeting->file_exchange.import_extensions.empty(),
+          "a meeting record should have no file form");
+  Require(meeting->property_catalog.size() == 5,
+          "a meeting record should declare its five typed properties");
 }
 
 void TestBuiltInTemplatesAndValidatorsMatchTheirKinds() {
@@ -292,6 +309,13 @@ void TestBuiltInTemplatesAndValidatorsMatchTheirKinds() {
   Require(
       board_object.value("tasks").isArray() && board_object.value("columns").toArray().size() == 3,
       "a new project board should start with three Kanban columns and no tasks");
+
+  const auto* meeting = registry.Find(document::DocumentKind::kMeeting);
+  const auto meeting_snapshot = meeting->make_empty_snapshot("meeting-1", "Weekly");
+  Require(!meeting->validator(meeting_snapshot).error,
+          "the meeting template should pass the meeting validator");
+  Require(meeting->plain_text(meeting_snapshot).find("Weekly") != std::string::npos,
+          "the meeting plain-text extractor should include the title");
 }
 
 // --- Resolving keys ---
@@ -302,7 +326,7 @@ void TestUnknownKeysFallBackToTheWikiPageAndAreLoggedOnce() {
 
   LogCapture capture;
   for (int attempt = 0; attempt < 3; ++attempt) {
-    Require(registry.FromKey("meeting") == document::DocumentKind::kWikiPage,
+    Require(registry.FromKey(kUnknownKey) == document::DocumentKind::kWikiPage,
             "an unknown key should resolve to the wiki page");
     Require(registry.FromKey("") == document::DocumentKind::kWikiPage,
             "a missing key should resolve to the wiki page");
@@ -313,11 +337,11 @@ void TestUnknownKeysFallBackToTheWikiPageAndAreLoggedOnce() {
   const auto fallbacks = capture.Count("Unknown document kind");
   Require(fallbacks == 2,
           "the fallback should be logged once per unknown key, not once per document");
-  Require(capture.Count("Unknown document kind 'meeting'") == 1,
+  Require(capture.Count("Unknown document kind '" + kUnknownKey + "'") == 1,
           "the log line should name the unknown key");
 
   LogCapture second_capture;
-  static_cast<void>(registry.FromKey("meeting"));
+  static_cast<void>(registry.FromKey(kUnknownKey));
   Require(second_capture.Count("Unknown document kind") == 0,
           "a key already reported should not be logged again");
 }
@@ -401,7 +425,7 @@ void TestAllListsKindsInRegistrationOrder() {
 
   const auto keys = std::vector<std::string_view>{
       "recipe",       "wikiPage", "jupyterNotebook", "excalidrawCanvas", "openApiSpec",
-      "projectBoard", "task",     "checklist"};
+      "projectBoard", "task",     "meeting",         "checklist"};
   const auto kinds = registry.All();
   Require(kinds.size() == keys.size(), "All() should list every registered kind");
   for (std::size_t index = 0; index < keys.size(); ++index) {
@@ -511,7 +535,7 @@ void TestRegisteringBuiltInKindsTwiceIsHarmless() {
   document::DocumentKindRegistry registry;
   document::RegisterBuiltInDocumentKinds(registry);
   document::RegisterBuiltInDocumentKinds(registry);
-  Require(registry.All().size() == 6,
+  Require(registry.All().size() == 7,
           "registering the built-in kinds twice should not duplicate them");
 }
 

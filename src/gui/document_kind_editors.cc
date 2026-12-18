@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "document/document_kind_editor.h"
+#include "gui/meeting/meeting_record_editor.h"
 #include "gui/project_board/project_board_native_widget.h"
 
 namespace cppwiki::gui {
@@ -50,6 +51,11 @@ void RegisterBuiltInDocumentKindEditors(document::DocumentKindRegistry& registry
       document::DocumentKind::kProjectBoard,
       [](QWidget* parent) -> std::unique_ptr<document::DocumentKindEditor> {
         return std::make_unique<ProjectBoardEditor>(parent);
+      });
+  registry.AttachEditorFactory(
+      document::DocumentKind::kMeeting,
+      [](QWidget* parent) -> std::unique_ptr<document::DocumentKindEditor> {
+        return std::make_unique<MeetingRecordEditor>(parent);
       });
 }
 

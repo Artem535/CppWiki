@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -22,14 +23,18 @@
 #include "call/call_service_runtime.h"
 #include "call/call_types.h"
 #include "call/qt_audio_capture.h"
+#include "meeting/meeting_recorder.h"
 #include "plugins/call_service/call_service_plugin.h"
 #include "plugins/executor.h"
 #include "plugins/host.h"
+#include "storage/file_document_repository.h"
 
 namespace {
 
 namespace call = cppwiki::call;
+namespace meeting = cppwiki::meeting;
 namespace plugins = cppwiki::plugins;
+namespace storage = cppwiki::storage;
 
 std::atomic<bool> g_interrupted{false};
 
@@ -42,7 +47,8 @@ void PrintUsage() {
             << "  cppwiki-call --list-devices\n"
             << "  cppwiki-call --url URL --token TOKEN [--device ID] [--sample-rate HZ]\n"
             << "                [--host-name NAME] [--duration-ms N] [--stop-deadline-ms N]\n"
-            << "                [--models-dir DIR] [--call-id ID]\n";
+            << "                [--models-dir DIR] [--call-id ID] [--record-dir DIR]\n"
+            << "                [--workspace-id ID] [--meeting-title TITLE] [--author NAME]\n";
 }
 
 auto FlagValue(int argc, char** argv, int& index) -> std::string {
@@ -62,6 +68,7 @@ struct SessionState {
   std::condition_variable cv;
   std::string state = "idle";
   std::string error;
+  std::string call_id;
 };
 
 }  // namespace
@@ -78,6 +85,10 @@ int main(int argc, char** argv) {
   std::string host_name;
   std::string models_dir;
   std::string call_id;
+  std::string record_dir;
+  std::string workspace_id = "default";
+  std::string meeting_title;
+  std::string author = "cppwiki-call";
   int sample_rate = 48000;
   std::chrono::milliseconds duration{0};
   std::chrono::milliseconds stop_deadline{5000};
@@ -98,6 +109,14 @@ int main(int argc, char** argv) {
       models_dir = FlagValue(argc, argv, index);
     } else if (argument == "--call-id") {
       call_id = FlagValue(argc, argv, index);
+    } else if (argument == "--record-dir") {
+      record_dir = FlagValue(argc, argv, index);
+    } else if (argument == "--workspace-id") {
+      workspace_id = FlagValue(argc, argv, index);
+    } else if (argument == "--meeting-title") {
+      meeting_title = FlagValue(argc, argv, index);
+    } else if (argument == "--author") {
+      author = FlagValue(argc, argv, index);
     } else if (argument == "--sample-rate") {
       sample_rate = std::atoi(FlagValue(argc, argv, index).c_str());
     } else if (argument == "--duration-ms") {
@@ -164,6 +183,14 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  std::unique_ptr<meeting::MeetingRecorder> recorder;
+  if (!record_dir.empty()) {
+    auto repository =
+        std::make_shared<storage::FileDocumentRepository>(storage::FileDocumentRepositoryOptions{
+            .storage_directory = std::filesystem::path(record_dir)});
+    recorder = std::make_unique<meeting::MeetingRecorder>(std::move(repository), author);
+  }
+
   SessionState session;
   std::mutex print_mutex;
   const auto state_subscription =
@@ -176,10 +203,14 @@ int main(int argc, char** argv) {
         const auto object = parsed.object();
         const auto state = object.value(QStringLiteral("state")).toString().toStdString();
         const auto error = object.value(QStringLiteral("error")).toString().toStdString();
+        const auto event_call_id = object.value(QStringLiteral("call_id")).toString().toStdString();
         {
           std::lock_guard lock(session.mutex);
           session.state = state;
           session.error = error;
+          if (!event_call_id.empty()) {
+            session.call_id = event_call_id;
+          }
         }
         session.cv.notify_all();
       });
@@ -201,6 +232,15 @@ int main(int argc, char** argv) {
         std::cout.flush();
       });
 
+  if (recorder != nullptr && !recorder->Attach(host.Bus())) {
+    std::cerr << "Could not attach the meeting recorder to the event bus.\n";
+    host.Bus().Unsubscribe(state_subscription);
+    host.Bus().Unsubscribe(phrase_subscription);
+    host.StopAll();
+    executor.Stop();
+    return 1;
+  }
+
   QJsonObject start_command;
   start_command.insert(QStringLiteral("action"), QStringLiteral("start"));
   start_command.insert(QStringLiteral("url"), QString::fromStdString(url));
@@ -209,6 +249,8 @@ int main(int argc, char** argv) {
   start_command.insert(QStringLiteral("sample_rate"), sample_rate);
   start_command.insert(QStringLiteral("host_name"), QString::fromStdString(host_name));
   start_command.insert(QStringLiteral("call_id"), QString::fromStdString(call_id));
+  start_command.insert(QStringLiteral("workspace_id"), QString::fromStdString(workspace_id));
+  start_command.insert(QStringLiteral("meeting_title"), QString::fromStdString(meeting_title));
   start_command.insert(QStringLiteral("stop_deadline_ms"),
                        static_cast<qint64>(stop_deadline.count()));
   if (host.Bus().Publish(call::kCallCommandTopic, JsonPayload(start_command)) == 0) {
@@ -273,6 +315,13 @@ int main(int argc, char** argv) {
   }
   if (!stopped) {
     std::cerr << "The call did not report idle after stop.\n";
+  }
+  if (recorder != nullptr) {
+    std::lock_guard lock(session.mutex);
+    if (const auto document_id = recorder->DocumentIdForCall(session.call_id)) {
+      std::cout << "Meeting document: " << *document_id << '\n';
+    }
+    recorder->Detach();
   }
 
   host.Bus().Unsubscribe(state_subscription);

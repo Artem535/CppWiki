@@ -30,6 +30,10 @@ struct CallConfig {
   AudioFormat format;
   // Display name of the local (host) track. Empty becomes "Host".
   std::string host_name;
+  // Meeting-record context carried on state/phrase events. The call service itself does not use
+  // these; the meeting recorder creates the document in `workspace_id` with `meeting_title`.
+  std::string workspace_id;
+  std::string meeting_title;
   // Upper bound for releasing audio devices and draining the transcription engine on stop.
   std::chrono::milliseconds stop_deadline{5000};
   // Empty lets the call service assign one. The id is carried on every phrase event.

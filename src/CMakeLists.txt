@@ -83,6 +83,8 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
             document/document_kind_registry.h
             document/document_validator.cc
             document/document_validator.h
+            document/meeting_document_schema.cc
+            document/meeting_document_schema.h
     )
 
     target_include_directories(cppwiki_document
@@ -165,6 +167,8 @@ qt_add_executable(cppwiki_app
         gui/document_file_exchange.h
         gui/document_kind_editors.cc
         gui/document_kind_editors.h
+        gui/meeting/meeting_record_editor.cc
+        gui/meeting/meeting_record_editor.h
         gui/document_tree_item_delegate.cc
         gui/document_tree_item_delegate.h
         gui/document_tree_model.cc
@@ -688,6 +692,17 @@ endif ()
 # Meeting call service (issue #248): capture + transport plugin, its CLI harness and the
 # transcript-phrase event contract. Separate targets so the core tests run without LiveKit or
 # Qt Multimedia while the app and harness wire the real backends.
+# Meeting document persistence (issue #249): call/transcript events -> a synced meeting document.
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(meeting)
+    if (CPPWIKI_BUILD_DESKTOP_APP)
+        target_link_libraries(cppwiki_app
+                PRIVATE
+                cppwiki_meeting
+        )
+    endif ()
+endif ()
+
 if (CPPWIKI_ENABLE_CALL_SERVICE AND CPPWIKI_ENABLE_TRANSCRIPTION AND (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS))
     add_subdirectory(call)
     if (CPPWIKI_BUILD_DESKTOP_APP)

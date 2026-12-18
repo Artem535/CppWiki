@@ -1,0 +1,174 @@
+= Meeting Document and Transcript
+
+:toc:
+:toclevels: 3
+
+*Status:* Implemented as a built-in document kind, a recorder and a read-only native view; the call
+UI and the summary/prompter consumers are follow-ups.
+
+== Purpose
+
+A meeting is a first-class document in the workspace: a normal synced page of kind `meeting` whose
+raw snapshot holds the transcript with stable evidence ids, and whose typed properties carry the
+meeting metadata. The meeting recorder consumes the call service's
+xref:architecture/Meeting_Call_Service.adoc[state and transcript-phrase events] and creates or
+updates that document while the call runs.
+
+This is W1 step 3 of the plugin-platform roadmap (issue #242, tracked by #249).
+
+== Document kind contract
+
+The meeting kind is registered in `DocumentKindRegistry` by the built-in descriptors table:
+
+[cols="1,3"]
+|===
+|Field |Value
+
+|Key |`meeting` (`DocumentKind::kMeeting`)
+|Display name |Meeting record
+|Created by user |No; the call recorder creates it
+|Payload |raw JSON (structured meeting snapshot)
+|Validator |`ValidateMeetingSnapshotJson`
+|Template |`MakeEmptyMeetingSnapshot`
+|File form |None
+|Icon |Wiki-page fallback
+|Properties |Participants (tags), Start time (date), End time (date), State (select), Source call
+(text)
+|Plain text |`MeetingPlainTextFromSnapshot`
+|Editor |Native read-only `MeetingRecordEditor`
+|===
+
+The kind is registered through the registry (ADR-021), not as an enum ordinal.
+
+== Snapshot schema
+
+The raw snapshot is a JSON object:
+
+[source,json]
+----
+{
+  "schema_version": 1,
+  "title": "Weekly sync",
+  "meeting": {
+    "call_id": "call-...",
+    "state": "recording | completed | failed",
+    "started_at": "2026-12-18T10:00:00.000Z",
+    "ended_at": "2026-12-18T10:05:00.000Z",   // required when completed/failed
+    "error": "..."                             // optional, used when failed
+  },
+  "transcript": {
+    "phrases": [
+      {
+        "evidence_id": "call-...:host#1:0:1200",
+        "track_id": "host#1",
+        "role": "host | participant",
+        "speaker_name": "Dana",
+        "start_ms": 0,
+        "end_ms": 1200,
+        "text": "recognised phrase"
+      }
+    ]
+  }
+}
+----
+
+`ValidateMeetingSnapshotJson` rejects:
+
+* a non-object root, missing/unknown `schema_version`, or malformed meeting metadata;
+* a recording meeting with an end time, or a completed/failed meeting without one;
+* a missing transcript object or non-array `phrases`;
+* phrases missing their evidence id, track id, role, speaker, integer times or text;
+* negative or reversed phrase times;
+* duplicate evidence ids within one meeting;
+* phrases not in canonical order (`start_ms`, `end_ms`, `track_id`, `evidence_id`).
+
+The typed property names and the snapshot fields describe the same record: `call_id` is mirrored in
+the Source call property, `started_at`/`ended_at` in Start time/End time, `state` in State, and the
+distinct speaker names in Participants.
+
+== Evidence ids and citations
+
+The call service assigns `evidence_id` when the recognizer produces a phrase and publishes it on
+`meeting.transcript.phrase.v1`. The recorder stores that string unchanged; it is never recomputed
+from a phrase's position. `FindMeetingPhraseByEvidenceId()` resolves an id back to the phrase in a
+parsed meeting document, so another document or a later summary/prompter pipeline can cite a
+phrase by evidence id across reloads and sync. Only the transcript owner assigns ids; consumers do
+not mint substitutes.
+
+== Recorder lifecycle
+
+`MeetingRecorder` (`src/meeting/`) subscribes to `meeting.call.state.v1` and
+`meeting.transcript.phrase.v1`. The call command's `workspace_id` and `meeting_title` are copied on
+those events by the call service plugin.
+
+* A `running` state (or the first phrase, if it arrives first) creates a meeting document in the
+command's workspace with title `meeting_title` or a generated `Meeting <timestamp>` title. The
+document starts in state `recording` with audit metadata and content version 1.
+* Each phrase is appended and the transcript is sorted into canonical order; the meeting document
+  and its properties are saved through the normal repository path. Duplicate evidence ids are
+  ignored. Content version advances on every update, so a call running while the document is being
+  written stays one document rather than producing a new record per phrase.
+* An `idle` state finalizes the meeting as `completed` with `ended_at`; a `failed` state finalizes
+  it as `failed` with `ended_at` and the error text. A failed call is not overwritten by a later
+  idle transition. Late phrases after finalization are ignored.
+* A crash or restart mid-call leaves the saved `recording` document with the phrases received so
+  far; loading the page shows the same transcript and evidence ids.
+
+The recorder owns no side channel: transcript, metadata and properties go through
+`LocalDocumentRepository`, so they follow workspace export, file/CBLite persistence and the
+existing sync/conflict handling of documents. It does not merge concurrent external edits; a
+conflict is handled by the normal document conflict flow.
+
+A meeting is a normal page in its workspace, so an `ArtifactRelation` (`PageRelation`) can link it
+to a task in the same workspace; the meeting's `workspace_id` is recorded on the document.
+
+== Editor and plain text
+
+`MeetingRecordEditor` is the native read-only view attached in the GUI layer. It shows the title,
+state, start/end, source call, participants and the ordered transcript. It returns the snapshot
+unchanged and never emits edits.
+
+`MeetingPlainTextFromSnapshot()` renders the title, call/state/timestamps, participants and
+`[start-end] speaker: text` lines in transcript order for future search/LLM consumers. The
+`DocumentKindDescriptor::plain_text` field is where a search provider can find that extractor.
+
+== Build and harness
+
+`src/meeting/` builds as `cppwiki_meeting` (depends on `cppwiki_document` and the plugin event bus).
+The desktop application creates one recorder after the repository is available and attaches it to
+the plugin host bus; a settings change swaps the repository rather than recreating the recorder.
+
+The call harness records a meeting when given a persistent file repository:
+
+[source,bash]
+----
+rtk ./build/debug/src/call/cppwiki-call \
+  --url wss://livekit.example --token "$TOKEN" \
+  --workspace-id engineering --meeting-title "Weekly sync" \
+  --record-dir /path/to/cppwiki-workspace \
+  --models-dir build/debug/transcription-models
+----
+
+`--author` sets the audit author on the created meeting and property records.
+
+== Tests
+
+* `cppwiki_meeting_document_tests` — snapshot round-trip, canonical phrase order, evidence-id
+  lookup, plain text, the empty template, and rejection of malformed meeting/transcript payloads.
+* `cppwiki_meeting_recorder_tests` — file-repository round-trip with typed properties, duplicate
+  evidence ids, state/time updates, task relation, and reopen after restart.
+* `cppwiki_meeting_call_integration_tests` — a complete call through the call service plugin events
+  produces a completed meeting document with both tracks' phrases and properties.
+* `cppwiki_meeting_record_editor_tests` — the native view renders metadata and transcript and
+  round-trips the snapshot.
+* `cppwiki_cblite_repository_tests` includes the same recorder round-trip over Couchbase Lite.
+
+== Limitations and follow-ups
+
+* The meeting view is read-only; notes/editing are not part of this slice.
+* The call UI that chooses workspace/title and starts a call is #250; the harness supplies them for
+  now.
+* Summary and prompter consumers, evidence-aware citations in generated text, and conflict policy
+  for concurrent edits while a call is running are follow-ups.
+* Audio recording attachment reuse is not implemented yet; if recordings are kept they must use the
+  existing attachment pipeline.

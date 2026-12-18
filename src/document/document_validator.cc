@@ -309,6 +309,10 @@ auto ToString(ValidationErrorCode code) -> std::string {
       return "invalid_heading_level";
     case ValidationErrorCode::kInvalidChildren:
       return "invalid_children";
+    case ValidationErrorCode::kInvalidMeetingMetadata:
+      return "invalid_meeting_metadata";
+    case ValidationErrorCode::kInvalidTranscriptPhrase:
+      return "invalid_transcript_phrase";
   }
   return "unknown_validation_error";
 }

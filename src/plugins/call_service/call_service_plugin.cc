@@ -97,6 +97,7 @@ void CallServicePlugin::Stop() {
     call_service_->StopCall(stop_deadline_);
     call_service_.reset();
   }
+  ClearCallMetadata();
   transport_.reset();
   capture_.reset();
   context_ = nullptr;
@@ -113,6 +114,13 @@ auto CallServicePlugin::StartCall(const call::CallConfig& config, std::string* e
     }
     return false;
   }
+  if (call_service_->State() != call::CallState::kIdle) {
+    if (error != nullptr) {
+      *error = "A call is already active.";
+    }
+    return false;
+  }
+  SetCallMetadata(config.workspace_id, config.meeting_title);
   std::string service_error;
   const bool started = call_service_->StartCall(config, &service_error);
   if (!started) {
@@ -120,12 +128,12 @@ auto CallServicePlugin::StartCall(const call::CallConfig& config, std::string* e
       *error = service_error;
     }
     std::string call_id = config.call_id;
-    if (call_id.empty() && call_service_ != nullptr &&
-        call_service_->State() == call::CallState::kIdle) {
+    if (call_id.empty()) {
       call_id = call_service_->CallId();
     }
     PublishState(call_id, call::CallState::kFailed,
                  service_error.empty() ? "The call could not be started." : service_error);
+    ClearCallMetadata();
     return false;
   }
   stop_deadline_ = config.stop_deadline;
@@ -139,10 +147,34 @@ void CallServicePlugin::StopCall(std::chrono::milliseconds deadline) {
   if (call_service_) {
     call_service_->StopCall(deadline);
   }
+  ClearCallMetadata();
 }
 
 auto CallServicePlugin::State() const -> call::CallState {
   return call_service_ ? call_service_->State() : call::CallState::kIdle;
+}
+
+void CallServicePlugin::SetCallMetadata(const std::string& workspace_id,
+                                        const std::string& meeting_title) {
+  std::lock_guard lock(metadata_mutex_);
+  workspace_id_ = workspace_id;
+  meeting_title_ = meeting_title;
+}
+
+void CallServicePlugin::ClearCallMetadata() {
+  std::lock_guard lock(metadata_mutex_);
+  workspace_id_.clear();
+  meeting_title_.clear();
+}
+
+auto CallServicePlugin::WorkspaceId() const -> std::string {
+  std::lock_guard lock(metadata_mutex_);
+  return workspace_id_;
+}
+
+auto CallServicePlugin::MeetingTitle() const -> std::string {
+  std::lock_guard lock(metadata_mutex_);
+  return meeting_title_;
 }
 
 void CallServicePlugin::HandleCommand(std::string_view payload) {
@@ -160,6 +192,8 @@ void CallServicePlugin::HandleCommand(std::string_view payload) {
     config.token = object.value(QStringLiteral("token")).toString().toStdString();
     config.input_device = object.value(QStringLiteral("input_device")).toString().toStdString();
     config.host_name = object.value(QStringLiteral("host_name")).toString().toStdString();
+    config.workspace_id = object.value(QStringLiteral("workspace_id")).toString().toStdString();
+    config.meeting_title = object.value(QStringLiteral("meeting_title")).toString().toStdString();
     config.call_id = object.value(QStringLiteral("call_id")).toString().toStdString();
     const auto sample_rate = object.value(QStringLiteral("sample_rate"));
     if (sample_rate.isDouble()) {
@@ -197,6 +231,8 @@ void CallServicePlugin::PublishPhrase(const std::string& call_id,
   object.insert(QStringLiteral("text"), QString::fromStdString(phrase.text));
   object.insert(QStringLiteral("evidence_id"),
                 QString::fromStdString(MakeEvidenceId(call_id, phrase)));
+  object.insert(QStringLiteral("workspace_id"), QString::fromStdString(WorkspaceId()));
+  object.insert(QStringLiteral("meeting_title"), QString::fromStdString(MeetingTitle()));
   const auto json = QJsonDocument(object).toJson(QJsonDocument::Compact);
   (void)context_->Events().Publish(
       call::kTranscriptPhraseTopic,
@@ -214,6 +250,8 @@ void CallServicePlugin::PublishState(const std::string& call_id, call::CallState
   object.insert(QStringLiteral("state"),
                 QString::fromUtf8(state_name.data(), static_cast<qsizetype>(state_name.size())));
   object.insert(QStringLiteral("error"), QString::fromStdString(reason));
+  object.insert(QStringLiteral("workspace_id"), QString::fromStdString(WorkspaceId()));
+  object.insert(QStringLiteral("meeting_title"), QString::fromStdString(MeetingTitle()));
   const auto json = QJsonDocument(object).toJson(QJsonDocument::Compact);
   (void)context_->Events().Publish(
       call::kCallStateTopic,
