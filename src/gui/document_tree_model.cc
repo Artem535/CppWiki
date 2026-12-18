@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "core/constants.h"
+#include "document/document_kind_registry.h"
 
 namespace cppwiki::gui {
 
@@ -655,17 +656,9 @@ void DocumentTreeModel::setLockedDocumentIds(const QSet<QString>& document_ids) 
 }
 
 QString DocumentTreeModel::DocumentKindIconResourcePath(document::DocumentKind kind) {
-  switch (kind) {
-    case document::DocumentKind::kJupyterNotebook:
-      return QStringLiteral(":/cppwiki/icons/document-jupyter-notebook.svg");
-    case document::DocumentKind::kExcalidrawCanvas:
-      return QStringLiteral(":/cppwiki/icons/document-excalidraw-canvas.svg");
-    case document::DocumentKind::kOpenApiSpec:
-      return QStringLiteral(":/cppwiki/icons/document-openapi-spec.svg");
-    case document::DocumentKind::kProjectBoard:
-      return QStringLiteral(":/cppwiki/icons/document-project-board.svg");
-    case document::DocumentKind::kWikiPage:
-      return QStringLiteral(":/cppwiki/icons/document-wiki-page.svg");
+  const auto* descriptor = document::DocumentKindRegistry::Default().DescriptorFor(kind);
+  if (descriptor != nullptr && !descriptor->icon_resource_path.empty()) {
+    return QString::fromStdString(descriptor->icon_resource_path);
   }
   return QStringLiteral(":/cppwiki/icons/document-wiki-page.svg");
 }

@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -465,6 +466,77 @@ auto TestImportAcceptsLegacyV1ArchiveWithoutKnowledgeFields() -> void {
   std::filesystem::remove(archive_path);
 }
 
+// Issue #246: an archive written by an earlier version must import its documents with the kinds
+// they were written with, and exporting them again must write the same keys. Kinds are resolved
+// through a registry now, but it does not get to rename them. One document predates kinds and
+// one carries a key no build ever knew.
+auto TestImportKeepsTheKindsEarlierVersionsWrote() -> void {
+  const auto dest_dir =
+      std::filesystem::temp_directory_path() / "cppwiki-workspace-archive-test-legacy-kinds";
+  const auto archive_path =
+      std::filesystem::temp_directory_path() / "cppwiki-workspace-archive-legacy-kinds.json";
+  const auto reexport_path = std::filesystem::temp_directory_path() /
+                             "cppwiki-workspace-archive-legacy-kinds-reexport.json";
+  std::filesystem::remove_all(dest_dir);
+  std::filesystem::remove(archive_path);
+  std::filesystem::remove(reexport_path);
+
+  const auto record = [](std::string_view id, std::string_view kind_field) -> std::string {
+    return std::string(R"({"id":")") + std::string(id) + R"(","schema_version":1,)" +
+           std::string(kind_field) +
+           R"("title":"Legacy","workspace_id":"engineering","parent_id":null,"sort_order":1,)"
+           R"("created_at":"2026-06-30T10:00:00.000Z","updated_at":"2026-06-30T10:05:00.000Z",)"
+           R"("created_by":"creator","updated_by":"editor","content_version":1,)"
+           R"("raw_snapshot_json":"{}"})";
+  };
+  const auto archive =
+      std::string(R"({"archive_schema_version":1,)"
+                  R"("workspace":{"workspace_id":"engineering","title":"Engineering",)"
+                  R"("created_at":"2026-06-30T09:00:00.000Z","schema_version":1},)"
+                  R"("documents":[)") +
+      record("no-kind", "") + "," + record("notebook", R"("kind":"jupyterNotebook",)") + "," +
+      record("task", R"("kind":"task",)") + "," +
+      record("retired", R"("kind":"kindNoBuildKnows",)") + R"(],"conflicts":[],"attachments":[]})";
+  {
+    std::ofstream out(archive_path, std::ios::binary | std::ios::trunc);
+    out << archive;
+  }
+
+  cppwiki::storage::FileDocumentRepository repository(
+      cppwiki::storage::FileDocumentRepositoryOptions{.storage_directory = dest_dir});
+
+  const auto result = cppwiki::storage::ImportWorkspaceFromFile(repository, archive_path.string());
+  Require(!result.error, "an archive written by an earlier version should still import");
+
+  const auto expect_kind = [&](const char* id, cppwiki::document::DocumentKind kind) {
+    const auto restored = repository.LoadDocument(id);
+    Require(restored.document.has_value(), "a document from an earlier archive should be restored");
+    Require(restored.document->metadata.kind == kind,
+            "a document should be restored with the kind it was written with");
+  };
+  expect_kind("no-kind", cppwiki::document::DocumentKind::kWikiPage);
+  expect_kind("notebook", cppwiki::document::DocumentKind::kJupyterNotebook);
+  expect_kind("task", cppwiki::document::DocumentKind::kTask);
+  expect_kind("retired", cppwiki::document::DocumentKind::kWikiPage);
+
+  const auto export_result =
+      cppwiki::storage::ExportWorkspaceToFile(repository, "engineering", reexport_path.string());
+  Require(!export_result.error, "the restored workspace should export again");
+  std::ifstream input(reexport_path, std::ios::binary);
+  const auto reexported =
+      std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+  for (const auto* key : {"wikiPage", "jupyterNotebook", "task"}) {
+    Require(reexported.find(std::string("\"kind\":\"") + key + "\"") != std::string::npos,
+            "exporting restored documents should write the same kind keys as before");
+  }
+  Require(reexported.find("kindNoBuildKnows") == std::string::npos,
+          "a document of an unknown kind is a wiki page, as it was before the registry");
+
+  std::filesystem::remove_all(dest_dir);
+  std::filesystem::remove(archive_path);
+  std::filesystem::remove(reexport_path);
+}
+
 }  // namespace
 
 auto main() -> int {
@@ -472,6 +544,7 @@ auto main() -> int {
   TestExportImportRoundTripsKnowledgeRecords();
   TestImportRejectsDanglingKnowledgeReference();
   TestImportAcceptsLegacyV1ArchiveWithoutKnowledgeFields();
+  TestImportKeepsTheKindsEarlierVersionsWrote();
   TestImportRejectsInvalidArchiveFile();
   spdlog::info("cppwiki_workspace_archive_tests passed");
   return EXIT_SUCCESS;

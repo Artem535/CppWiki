@@ -44,11 +44,22 @@ class DocumentValidator {
     std::optional<ValidationError> error;
   };
 
-  // For DocumentKind::kWikiPage (the default), validates the snapshot as BlockNote JSON exactly
-  // as before. For the other kinds (nbformat/Excalidraw), full schema validation is out of
-  // scope here (see #52/#53) — this only checks the payload is well-formed JSON, so callers get
-  // a real ValidationError instead of silently accepting garbage, without this validator having
-  // to know the nbformat/Excalidraw schemas.
+  // The two validation strategies the built-in kinds use. A kind's descriptor names one of them
+  // or brings its own (see DocumentKindDescriptor::validator).
+  //
+  // BlockNote JSON (wiki page, task): validates the snapshot as a BlockNote document or block
+  // array, exactly as the wiki page always has.
+  [[nodiscard]] static Result ValidateBlockNoteSnapshot(const QByteArray& snapshot_json);
+
+  // Any other JSON (nbformat, Excalidraw, ...): full schema validation is out of scope here (see
+  // #52/#53), so this only checks the payload is well-formed JSON. Callers get a real
+  // ValidationError instead of silently accepting garbage, without this validator having to know
+  // the nbformat/Excalidraw schemas. `document` and `snapshot` are left unset since neither
+  // Document nor BlockNoteDocumentSnapshot applies to such content.
+  [[nodiscard]] static Result ValidateWellFormedJsonSnapshot(const QByteArray& snapshot_json);
+
+  // Validates `snapshot_json` with the validator of `kind`, as registered in the default
+  // DocumentKindRegistry.
   [[nodiscard]] static Result ParseAndValidateSnapshot(
       const QByteArray& snapshot_json, DocumentKind kind = DocumentKind::kWikiPage);
 };

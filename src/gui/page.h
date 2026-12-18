@@ -21,20 +21,16 @@ class QVBoxLayout;
 class QModelIndex;
 class QTimer;
 class QWidget;
-class QStackedWidget;
 
 namespace cppwiki::bridge {
 class QEditorBridge;
 }
 
 namespace cppwiki::gui {
+class DocumentEditorHost;
 class DocumentTreeModel;
 class DocumentTreeView;
 }  // namespace cppwiki::gui
-
-namespace cppwiki::gui::project_board {
-class ProjectBoardNativeWidget;
-}  // namespace cppwiki::gui::project_board
 
 namespace cppwiki {
 
@@ -64,8 +60,8 @@ class Page final : public QWidget, public IPage {
   // Native Export entry point (issue #96) for MainWindow's top-level File menu — replaces the
   // removed in-page FileActionsToolbar (NotebookView.tsx) and inline Excalidraw export button.
   // Calls QEditorBridge's existing exportTextToFile() (QFileDialog-backed) directly instead of
-  // routing through the JS/React layer. No-ops when no document is open or the open document is
-  // a kWikiPage (wiki pages have no export concept).
+  // routing through the JS/React layer. No-ops when no document is open or the open document's
+  // kind has no file form, as the wiki page has not.
   void ExportCurrentDocumentToFile();
   // Exports the web-rendered document currently shown in editor_view_ to a PDF chosen via a
   // native save dialog, using QtWebEngine's printToPdf (print media CSS in the editor bundle
@@ -106,8 +102,8 @@ class Page final : public QWidget, public IPage {
   // affects the native Import/Export controls (issue #96): on open/close/reload and on
   // editability changes (lock gained/lost, sync conflict). `has_document` is false when no
   // document is selected at all; `kind` is only meaningful when `has_document` is true.
-  // MainWindow uses this to show/hide and label its native Import/Export buttons — wiki pages
-  // have no import/export concept, so it hides them for `kind == DocumentKind::kWikiPage` too.
+  // MainWindow uses this to show/hide and label its native Import/Export buttons — kinds without
+  // a file form, the wiki page among them, have no import/export concept, so it hides them.
   void documentKindStateChanged(document::DocumentKind kind, bool has_document, bool editable);
   // Emitted alongside documentKindStateChanged, carrying the identity PropertiesStripWidget
   // needs to query the knowledge repository directly (it doesn't go through the bridge/JS at
@@ -182,20 +178,20 @@ class Page final : public QWidget, public IPage {
   // UpdateEditModeControls() so editability-only changes are also reflected).
   void EmitDocumentKindState();
   void ExportPersistedCurrentDocument();
-  // Shows the native Project board widget instead of editor_view_ when
-  // current_document_kind_ == kProjectBoard (issue #127), switching content_stack_ back to
-  // editor_view_ for every other kind. Called from the documentLoaded/documentLoadFailed/
-  // documentSelectionCleared handlers, right after current_document_kind_ is updated.
-  void SyncContentStackToDocumentKind();
-  void HandleProjectBoardEdited();
+  // Puts the editor of the currently open document on screen: the web editor, or the native
+  // editor of its kind when the kind has one (issue #113/#127, the project board). Called from
+  // the documentLoaded/documentLoadFailed/documentSelectionCleared handlers, right after
+  // current_document_kind_ is updated.
+  void ShowEditorForCurrentDocument();
+  // The user edited the open document in the native editor of `kind`; persists its snapshot.
+  void HandleNativeDocumentEdited(document::DocumentKind kind);
 
   const AppContext& context_;
   QWidget* page_panel_ = nullptr;
   gui::DocumentTreeView* workspace_tree_view_ = nullptr;
   std::unique_ptr<gui::DocumentTreeModel> workspace_tree_model_;
   QWidget* content_widget_ = nullptr;
-  QStackedWidget* content_stack_ = nullptr;
-  gui::project_board::ProjectBoardNativeWidget* project_board_widget_ = nullptr;
+  gui::DocumentEditorHost* editor_host_ = nullptr;
   QPushButton* settings_button_ = nullptr;
   QPushButton* trash_button_ = nullptr;
   QLabel* profile_avatar_label_ = nullptr;

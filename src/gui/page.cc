@@ -23,7 +23,6 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QSize>
-#include <QStackedWidget>
 #include <QTimer>
 #include <QTreeView>
 #include <QUrl>
@@ -52,14 +51,16 @@
 #include "bridge/editor_bridge.h"
 #include "core/constants.h"
 #include "core/qt_string.h"
+#include "document/document_kind_registry.h"
 #include "gui/attachment_url_scheme_handler.h"
 #include "gui/document_context_menu.h"
+#include "gui/document_editor_host.h"
+#include "gui/document_file_exchange.h"
 #include "gui/document_tree_item_delegate.h"
 #include "gui/document_tree_model.h"
 #include "gui/document_tree_view.h"
 #include "gui/import_destination_dialog.h"
 #include "gui/page_helpers.h"
-#include "gui/project_board/project_board_native_widget.h"
 #include "gui/revision_history_dialog.h"
 #include "gui/trash_dialog.h"
 #include "storage/workspace_archive.h"
@@ -69,6 +70,7 @@ namespace cppwiki {
 namespace {
 
 using namespace gui::page_helpers;
+using namespace gui::document_file_exchange;
 
 class AttachmentWebEngineView final : public QWebEngineView {
  public:
@@ -380,15 +382,13 @@ void Page::BuildUi() {
   content_layout->setContentsMargins(0, 0, 0, 0);
   content_layout->setSpacing(0);
 
-  content_stack_ = new QStackedWidget(content_widget_);
-  content_stack_->addWidget(editor_view_);
-  project_board_widget_ = new gui::project_board::ProjectBoardNativeWidget(content_stack_);
-  content_stack_->addWidget(project_board_widget_);
-  content_stack_->setCurrentWidget(editor_view_);
-  content_layout->addWidget(content_stack_, 1);
+  // The web editor is the fallback for every kind; kinds with a native editor (the project board)
+  // get one from the document kind registry the first time they are shown.
+  editor_host_ = new gui::DocumentEditorHost(editor_view_, content_widget_);
+  content_layout->addWidget(editor_host_, 1);
 
-  connect(project_board_widget_, &gui::project_board::ProjectBoardNativeWidget::documentEdited,
-          this, &Page::HandleProjectBoardEdited);
+  connect(editor_host_, &gui::DocumentEditorHost::documentEdited, this,
+          &Page::HandleNativeDocumentEdited);
 
   edit_inactivity_timer_ = new QTimer(this);
   edit_inactivity_timer_->setSingleShot(true);
@@ -446,7 +446,7 @@ void Page::BuildUi() {
           [this](const QString&, const QString& message) {
             emit documentStatusChanged(QStringLiteral("Load error: %1").arg(message), true);
             current_document_kind_ = document::DocumentKind::kWikiPage;
-            SyncContentStackToDocumentKind();
+            ShowEditorForCurrentDocument();
             EmitDocumentKindState();
           });
   connect(editor_bridge_, &bridge::QEditorBridge::documentLoaded, this,
@@ -454,11 +454,11 @@ void Page::BuildUi() {
             ApplyConflictStateForDocument(document.value(QStringLiteral("id")).toString());
             current_document_kind_ = document::DocumentKindFromKey(
                 document.value(QStringLiteral("kind")).toString().toStdString());
-            if (current_document_kind_ == document::DocumentKind::kProjectBoard) {
-              project_board_widget_->LoadFromJson(
-                  document.value(QStringLiteral("rawContent")).toString().toUtf8());
+            // A kind with a native editor renders the raw stored JSON itself; the web editor
+            // asks for its content through the bridge.
+            if (auto* editor = editor_host_->Show(current_document_kind_); editor != nullptr) {
+              editor->Load(document.value(QStringLiteral("rawContent")).toString().toUtf8());
             }
-            SyncContentStackToDocumentKind();
             EmitDocumentKindState();
           });
   // JS listens to this bridge signal to clear its own view; Page also needs it so the native
@@ -468,7 +468,7 @@ void Page::BuildUi() {
   // workspace is deleted).
   connect(editor_bridge_, &bridge::QEditorBridge::documentSelectionCleared, this, [this]() {
     current_document_kind_ = document::DocumentKind::kWikiPage;
-    SyncContentStackToDocumentKind();
+    ShowEditorForCurrentDocument();
     EmitDocumentKindState();
   });
   connect(editor_bridge_, &bridge::QEditorBridge::propertiesChanged, this, &Page::propertiesChanged);
@@ -948,7 +948,7 @@ void Page::OpenDocumentWithAccess(const QString& page_id) {
 
 void Page::ExportCurrentDocumentToFile() {
   if (editor_bridge_ == nullptr || selected_page_id_.isEmpty() ||
-      current_document_kind_ == document::DocumentKind::kWikiPage ||
+      FileExtensionForKind(current_document_kind_).isEmpty() ||
       context_.document_repository == nullptr) {
     return;
   }
@@ -964,7 +964,7 @@ void Page::ExportCurrentDocumentToFile() {
 
 void Page::ExportPersistedCurrentDocument() {
   if (editor_bridge_ == nullptr || selected_page_id_.isEmpty() ||
-      current_document_kind_ == document::DocumentKind::kWikiPage ||
+      FileExtensionForKind(current_document_kind_).isEmpty() ||
       context_.document_repository == nullptr) {
     return;
   }
@@ -1002,8 +1002,8 @@ void Page::ExportPersistedCurrentDocument() {
 }
 
 void Page::ExportCurrentDocumentToPdf() {
-  if (editor_view_ == nullptr || selected_page_id_.isEmpty() || content_stack_ == nullptr ||
-      content_stack_->currentWidget() != editor_view_) {
+  if (editor_view_ == nullptr || selected_page_id_.isEmpty() || editor_host_ == nullptr ||
+      !editor_host_->IsShowingWebEditor()) {
     return;
   }
 
@@ -1113,7 +1113,12 @@ void Page::ImportDocumentAsNewFile() {
                      .toStdString());
   }
 
-  if (*detected_kind == document::DocumentKind::kWikiPage) {
+  const auto* detected_descriptor =
+      document::DocumentKindRegistry::Default().DescriptorFor(*detected_kind);
+  const bool editor_parses_text =
+      detected_descriptor != nullptr && detected_descriptor->file_exchange.import_handling ==
+                                            document::ImportContentHandling::kEditorParsesText;
+  if (editor_parses_text) {
     // No Markdown parser on the C++ side: stash the raw text and let the frontend convert it
     // via BlockNoteEditor::tryParseMarkdownToBlocks() the moment it loads this freshly created,
     // still-empty document (see QEditorBridge::openDocument()/main.tsx).
@@ -1434,24 +1439,25 @@ void Page::OpenPropertiesDrawer() {
   emit editor_bridge_->openPropertiesDrawerRequested();
 }
 
-void Page::SyncContentStackToDocumentKind() {
-  if (content_stack_ == nullptr) {
+void Page::ShowEditorForCurrentDocument() {
+  if (editor_host_ == nullptr) {
     return;
   }
 
-  content_stack_->setCurrentWidget(current_document_kind_ == document::DocumentKind::kProjectBoard
-                                       ? static_cast<QWidget*>(project_board_widget_)
-                                       : static_cast<QWidget*>(editor_view_));
+  // Only the choice of editor matters here; content is loaded by the documentLoaded handler.
+  static_cast<void>(editor_host_->Show(current_document_kind_));
 }
 
-void Page::HandleProjectBoardEdited() {
-  if (editor_bridge_ == nullptr || selected_page_id_.isEmpty() ||
-      current_document_kind_ != document::DocumentKind::kProjectBoard) {
+void Page::HandleNativeDocumentEdited(document::DocumentKind kind) {
+  if (editor_bridge_ == nullptr || selected_page_id_.isEmpty() || kind != current_document_kind_) {
     return;
   }
 
-  editor_bridge_->updateSnapshot(selected_page_id_,
-                                 QString::fromUtf8(project_board_widget_->ToJson()));
+  auto* editor = editor_host_->NativeEditor(kind);
+  if (editor == nullptr) {
+    return;
+  }
+  editor_bridge_->updateSnapshot(selected_page_id_, QString::fromUtf8(editor->Snapshot()));
 }
 
 void Page::StartEditInactivityTimer() {

@@ -252,7 +252,8 @@ class QEditorBridge final : public QObject {
   // Kind of the currently open document (ADR-017), set from PageMetadata.kind in loadDocument().
   // updateSnapshot() branches on this: kWikiPage keeps the existing BlockNote block-array
   // validation/persistence path; other kinds (nbformat/Excalidraw, #52/#53) persist the raw
-  // snapshot JSON as-is after only a well-formedness check (see DocumentValidator).
+  // snapshot JSON as-is, validated as their descriptor declares (see DocumentValidator and
+  // DocumentKindDescriptor).
   document::DocumentKind current_page_kind_ = document::DocumentKind::kWikiPage;
   QString current_author_id_;
   QString current_author_display_name_;

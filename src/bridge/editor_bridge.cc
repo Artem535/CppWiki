@@ -45,6 +45,7 @@
 #include "core/qt_string.h"
 #include "core/uuid.h"
 #include "document/document.h"
+#include "document/document_kind_registry.h"
 #include "document/document_validator.h"
 #include "knowledge/knowledge_record.h"
 #include "storage/local_document_repository.h"
@@ -147,12 +148,7 @@ auto WelcomeBlocks() -> QJsonArray {
 
 auto MakeDocumentSnapshotJson(const std::string& id, const std::string& title,
                               const QJsonArray& blocks) -> QByteArray {
-  QJsonObject document;
-  document.insert(QStringLiteral("id"), QString::fromStdString(id));
-  document.insert(QStringLiteral("schema_version"), static_cast<int>(document::SchemaVersion::kV1));
-  document.insert(QStringLiteral("title"), QString::fromStdString(title));
-  document.insert(QStringLiteral("blocks"), blocks);
-  return QJsonDocument(document).toJson(QJsonDocument::Compact);
+  return document::MakeBlockNoteSnapshotJson(id, title, blocks);
 }
 
 auto BlocksFromRawSnapshotJson(const std::string& raw_snapshot_json)
@@ -496,64 +492,11 @@ auto MakeWelcomeRecord(const QString& workspace_id, const QString& author_id)
   };
 }
 
-// Minimal, valid nbformat v4 document with no cells — the seed content for a newly created
-// kJupyterNotebook document. Deliberately not a full nbformat schema (validation of that shape
-// is out of scope per #52); just enough for NotebookView.tsx to render an empty notebook.
-auto MakeEmptyNotebookSnapshotJson() -> QByteArray {
-  QJsonObject notebook;
-  notebook.insert(QStringLiteral("cells"), QJsonArray{});
-  notebook.insert(QStringLiteral("metadata"), QJsonObject{});
-  notebook.insert(QStringLiteral("nbformat"), 4);
-  notebook.insert(QStringLiteral("nbformat_minor"), 5);
-  return QJsonDocument(notebook).toJson(QJsonDocument::Compact);
-}
-
-// Minimal, valid Excalidraw scene with no elements — the seed content for a newly created
-// kExcalidrawCanvas document. Shape must match ExcalidrawSceneJson (frontend/editor/src/canvas/
-// excalidrawScene.ts): {type: "excalidraw", version: 2, elements: [], appState: {...}, files: {}}.
-auto MakeEmptyExcalidrawSceneSnapshotJson() -> QByteArray {
-  QJsonObject scene;
-  scene.insert(QStringLiteral("type"), QStringLiteral("excalidraw"));
-  scene.insert(QStringLiteral("version"), 2);
-  scene.insert(QStringLiteral("elements"), QJsonArray{});
-  scene.insert(QStringLiteral("appState"), QJsonObject{});
-  scene.insert(QStringLiteral("files"), QJsonObject{});
-  return QJsonDocument(scene).toJson(QJsonDocument::Compact);
-}
-
-// Minimal, valid OpenAPI 3.0 document with no paths — the seed content for a newly created
-// kOpenApiSpec document (issue #107). JSON only for v1 (no YAML support); the shape just needs
-// to be well-formed JSON with the fields swagger-ui-react (frontend/editor/src/openapi/
-// OpenApiSpecView.tsx) expects to render an empty spec.
-auto MakeEmptyOpenApiSpecSnapshotJson() -> QByteArray {
-  QJsonObject info;
-  info.insert(QStringLiteral("title"), QStringLiteral("New API"));
-  info.insert(QStringLiteral("version"), QStringLiteral("1.0.0"));
-
-  QJsonObject spec;
-  spec.insert(QStringLiteral("openapi"), QStringLiteral("3.0.0"));
-  spec.insert(QStringLiteral("info"), info);
-  spec.insert(QStringLiteral("paths"), QJsonObject{});
-  return QJsonDocument(spec).toJson(QJsonDocument::Compact);
-}
-
-// Minimal seed content for a newly created kProjectBoard document: an empty task list plus a
-// default set of Kanban columns, matching the shared task/column schema frontend/editor/src/
-// project/ProjectBoardView.tsx's Gantt/Kanban/DataGrid views all read from.
-auto MakeEmptyProjectBoardSnapshotJson() -> QByteArray {
-  QJsonObject board;
-  board.insert(QStringLiteral("tasks"), QJsonArray{});
-  QJsonArray columns;
-  for (const auto& [id, label] :
-       {std::pair{"todo", "To do"}, std::pair{"inProgress", "In progress"},
-        std::pair{"done", "Done"}}) {
-    QJsonObject column;
-    column.insert(QStringLiteral("id"), QString::fromLatin1(id));
-    column.insert(QStringLiteral("label"), QString::fromLatin1(label));
-    columns.append(column);
-  }
-  board.insert(QStringLiteral("columns"), columns);
-  return QJsonDocument(board).toJson(QJsonDocument::Compact);
+// Whether the editor of `kind` exchanges content as a BlockNote block array (the wiki page) or as
+// raw JSON. Every other kind travels raw, including the task kind, whose content is BlockNote.
+auto UsesBlockArrayPayload(document::DocumentKind kind) -> bool {
+  const auto* descriptor = document::DocumentKindRegistry::Default().DescriptorFor(kind);
+  return descriptor == nullptr || descriptor->payload == document::DocumentKindPayload::kBlockArray;
 }
 
 auto MakeNewDocumentRecord(std::optional<std::string> parent_id = std::nullopt,
@@ -566,19 +509,12 @@ auto MakeNewDocumentRecord(std::optional<std::string> parent_id = std::nullopt,
   const auto now = CurrentUtcTimestamp();
 
   const auto raw_snapshot_json = [&]() -> QByteArray {
-    switch (kind) {
-      case document::DocumentKind::kJupyterNotebook:
-        return MakeEmptyNotebookSnapshotJson();
-      case document::DocumentKind::kExcalidrawCanvas:
-        return MakeEmptyExcalidrawSceneSnapshotJson();
-      case document::DocumentKind::kOpenApiSpec:
-        return MakeEmptyOpenApiSpecSnapshotJson();
-      case document::DocumentKind::kProjectBoard:
-        return MakeEmptyProjectBoardSnapshotJson();
-      case document::DocumentKind::kWikiPage:
-        return MakeDocumentSnapshotJson(id, title, QJsonArray{});
+    const auto* descriptor = document::DocumentKindRegistry::Default().DescriptorFor(kind);
+    if (descriptor == nullptr || !descriptor->make_empty_snapshot) {
+      // Only reachable when the default kind itself is not registered.
+      return MakeDocumentSnapshotJson(id, title, QJsonArray{});
     }
-    return MakeDocumentSnapshotJson(id, title, QJsonArray{});
+    return descriptor->make_empty_snapshot(id, title);
   }();
 
   return storage::DocumentRecord{
@@ -609,97 +545,17 @@ auto MakeNewDocumentRecord(std::optional<std::string> parent_id = std::nullopt,
   };
 }
 
-// Issue #219: base set of properties a new page of a given kind should start with, so a fresh
-// page doesn't open with an empty properties strip. A definition is reused across pages -- of
-// the same or a different kind -- only when an existing one matches on name, value kind AND
-// options; "Status" therefore stays a single shared definition when two kinds happen to use the
-// exact same option set, but gets its own definition when a kind's vocabulary differs (e.g. a
-// wiki page's Draft/Published vs. a project board's Not started/In progress/Done), instead of
-// silently reusing -- and corrupting -- whichever options happened to be saved first.
-struct DefaultPropertySpec {
-  std::string name;
-  knowledge::PropertyValueKind value_kind{knowledge::PropertyValueKind::kText};
-  std::vector<std::string> options;
-  // The value seeded into the new page's PagePropertyValue. Left empty when the value should be
-  // derived from the document being created instead (see defaults_to_creator).
-  std::vector<std::string> default_values;
-  bool defaults_to_creator = false;
-};
-
-auto OwnerDefaultPropertySpec() -> DefaultPropertySpec {
-  return DefaultPropertySpec{
-      .name = "Owner",
-      .value_kind = knowledge::PropertyValueKind::kText,
-      .defaults_to_creator = true,
-  };
-}
-
-auto DefaultPropertySpecsForKind(document::DocumentKind kind) -> std::vector<DefaultPropertySpec> {
-  switch (kind) {
-    case document::DocumentKind::kProjectBoard:
-      return {
-          DefaultPropertySpec{
-              .name = "Status",
-              .value_kind = knowledge::PropertyValueKind::kSelect,
-              .options = {"Not started", "In progress", "Done"},
-              .default_values = {"Not started"},
-          },
-          OwnerDefaultPropertySpec(),
-      };
-    case document::DocumentKind::kWikiPage:
-      return {
-          DefaultPropertySpec{
-              .name = "Status",
-              .value_kind = knowledge::PropertyValueKind::kSelect,
-              .options = {"Draft", "Published"},
-              .default_values = {"Draft"},
-          },
-          OwnerDefaultPropertySpec(),
-      };
-    case document::DocumentKind::kJupyterNotebook:
-      return {
-          DefaultPropertySpec{
-              .name = "Status",
-              .value_kind = knowledge::PropertyValueKind::kSelect,
-              .options = {"Draft", "Reviewed"},
-              .default_values = {"Draft"},
-          },
-          OwnerDefaultPropertySpec(),
-      };
-    case document::DocumentKind::kExcalidrawCanvas:
-      return {
-          DefaultPropertySpec{
-              .name = "Status",
-              .value_kind = knowledge::PropertyValueKind::kSelect,
-              .options = {"Draft", "Final"},
-              .default_values = {"Draft"},
-          },
-          OwnerDefaultPropertySpec(),
-      };
-    case document::DocumentKind::kOpenApiSpec:
-      return {
-          DefaultPropertySpec{
-              .name = "Status",
-              .value_kind = knowledge::PropertyValueKind::kSelect,
-              .options = {"Draft", "Stable", "Deprecated"},
-              .default_values = {"Draft"},
-          },
-          OwnerDefaultPropertySpec(),
-      };
-  }
-  return {};
-}
-
 // Best-effort: a page is fully created once SaveDocument() above succeeds, so a seeding failure
 // (e.g. a knowledge-record validation error) is logged and skipped rather than surfaced as a
-// document-creation error.
+// document-creation error. The properties to seed are the kind's property catalog (issue #219).
 void SeedDefaultPropertiesForNewDocument(
     const std::shared_ptr<storage::LocalDocumentRepository>& repository,
     const document::PageMetadata& metadata, const std::string& owner_display_name) {
-  const auto specs = DefaultPropertySpecsForKind(metadata.kind);
-  if (specs.empty() || !repository) {
+  const auto* descriptor = document::DocumentKindRegistry::Default().DescriptorFor(metadata.kind);
+  if (descriptor == nullptr || descriptor->property_catalog.empty() || !repository) {
     return;
   }
+  const auto& specs = descriptor->property_catalog;
 
   // Prefer a human-readable name (username/email) for the seeded Owner value; created_by is the
   // OIDC subject claim, which is stable but not meant to be shown to people (see
@@ -828,8 +684,8 @@ auto BuildDocumentRecordFromSnapshot(document::PageMetadata base_metadata,
     record.metadata.created_at = CurrentUtcTimestamp();
   }
 
-  const bool is_wiki_page = kind == document::DocumentKind::kWikiPage;
-  if (is_wiki_page) {
+  const bool is_block_array = UsesBlockArrayPayload(kind);
+  if (is_block_array) {
     auto blocks = ExtractBlocks(snapshot_bytes);
     if (std::holds_alternative<QString>(blocks)) {
       return BuiltDocumentRecord{
@@ -1513,14 +1369,15 @@ QVariantMap QEditorBridge::loadDocument(const QString& page_id) {
   }
 
   const auto kind = result.document->metadata.kind;
+  const bool is_block_array = UsesBlockArrayPayload(kind);
 
-  // "blocks" only means anything for kWikiPage (BlockNote's block array). The other kinds
-  // (nbformat/Excalidraw, #52/#53) don't have blocks at all — their renderer instead reads the
-  // raw stored snapshot JSON verbatim via "rawContent" below, so skip the block-array
-  // extraction (and its "does not contain a block array" error) entirely for them.
+  // "blocks" only means anything for kinds exchanged as a BlockNote block array (the wiki page).
+  // The other kinds (nbformat/Excalidraw, #52/#53) don't have blocks at all — their renderer
+  // instead reads the raw stored snapshot JSON verbatim via "rawContent" below, so skip the
+  // block-array extraction (and its "does not contain a block array" error) entirely for them.
   QVariantList blocks_variant;
   QString raw_content;
-  if (kind == document::DocumentKind::kWikiPage) {
+  if (is_block_array) {
     auto blocks = BlocksFromRawSnapshotJson(result.document->raw_snapshot_json);
     if (std::holds_alternative<QString>(blocks)) {
       return ErrorResponse(QStringLiteral("invalid_stored_snapshot"), std::get<QString>(blocks));
@@ -1530,7 +1387,7 @@ QVariantMap QEditorBridge::loadDocument(const QString& page_id) {
                  page_id.toStdString(), result.document->raw_snapshot_json.size(),
                  blocks_variant.size());
   } else {
-    // Non-wikiPage kinds (nbformat/Excalidraw, #52/#53) don't fit the BlockNote block-array
+    // Kinds sent as raw JSON (nbformat/Excalidraw, #52/#53) don't fit the BlockNote block-array
     // shape; hand the raw stored JSON to the frontend as-is via `rawContent` instead, and leave
     // `blocks` empty for LoadedDocument.blocks' array type.
     raw_content = QString::fromStdString(result.document->raw_snapshot_json);
@@ -1544,7 +1401,7 @@ QVariantMap QEditorBridge::loadDocument(const QString& page_id) {
   current_access_message_ = pending_access_message_;
   auto response = MetadataToVariant(result.document->metadata);
   response.insert(QStringLiteral("blocks"), blocks_variant);
-  if (kind != document::DocumentKind::kWikiPage) {
+  if (!is_block_array) {
     response.insert(QStringLiteral("rawContent"), raw_content);
   }
   response.insert(QStringLiteral("editable"), current_document_editable_);
@@ -1767,8 +1624,8 @@ QVariantMap QEditorBridge::updateSnapshot(const QString& page_id, const QString&
                          QString::fromStdString(validation.error->message));
   }
 
-  const bool is_wiki_page = current_page_kind_ == document::DocumentKind::kWikiPage;
-  if (is_wiki_page) {
+  const bool is_block_array = UsesBlockArrayPayload(current_page_kind_);
+  if (is_block_array) {
     spdlog::info("editor snapshot received: bytes={}, blocks={}", snapshot_bytes.size(),
                  validation.document->blocks.size());
     spdlog::info("[DEBUG-mmd-reopen] Bridge saving snapshot: id={}, bytes={}, blocks={}",

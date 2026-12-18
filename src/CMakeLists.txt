@@ -68,6 +68,38 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     cppwiki_apply_common_options(cppwiki_plugins_ui)
 endif ()
 
+# Document model (PageMetadata/Document, the BlockNote snapshot shape) and the document kind
+# registry (ADR-021). Its own target so the registry is linked once by the app and by every test
+# that handles documents, instead of each of them compiling the module's sources.
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_library(cppwiki_document STATIC
+            document/block_note_snapshot.cc
+            document/block_note_snapshot.h
+            document/builtin_document_kinds.cc
+            document/document.h
+            document/document_kind.h
+            document/document_kind_editor.h
+            document/document_kind_registry.cc
+            document/document_kind_registry.h
+            document/document_validator.cc
+            document/document_validator.h
+    )
+
+    target_include_directories(cppwiki_document
+            PUBLIC
+            ${CMAKE_SOURCE_DIR}/src
+    )
+
+    target_link_libraries(cppwiki_document
+            PUBLIC
+            Qt6::Core
+            spdlog::spdlog
+            reflectcpp::reflectcpp
+    )
+
+    cppwiki_apply_common_options(cppwiki_document)
+endif ()
+
 if (CPPWIKI_BUILD_DESKTOP_APP)
 qt_add_executable(cppwiki_app
         MANUAL_FINALIZATION
@@ -123,14 +155,16 @@ qt_add_executable(cppwiki_app
         gui/merge/conflict_merge_model.h
         gui/merge/conflict_merge_resolution.cc
         gui/merge/conflict_merge_resolution.h
-        document/block_note_snapshot.h
-        document/document.h
-        document/document_validator.cc
-        document/document_validator.h
         gui/coming_soon_widget.cc
         gui/coming_soon_widget.h
         gui/document_context_menu.cc
         gui/document_context_menu.h
+        gui/document_editor_host.cc
+        gui/document_editor_host.h
+        gui/document_file_exchange.cc
+        gui/document_file_exchange.h
+        gui/document_kind_editors.cc
+        gui/document_kind_editors.h
         gui/document_tree_item_delegate.cc
         gui/document_tree_item_delegate.h
         gui/document_tree_model.cc
@@ -212,6 +246,7 @@ target_link_libraries(cppwiki_app
         reflectcpp::reflectcpp
         textfoundry_core
         cppwiki_plugins
+        cppwiki_document
 )
 
 qt_add_resources(cppwiki_app cppwiki_qml_resources

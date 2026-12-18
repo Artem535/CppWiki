@@ -13,6 +13,8 @@
 #include <utility>
 #include <variant>
 
+#include "document/document_kind_registry.h"
+
 namespace cppwiki::document {
 
 namespace {
@@ -311,29 +313,23 @@ auto ToString(ValidationErrorCode code) -> std::string {
   return "unknown_validation_error";
 }
 
-auto DocumentValidator::ParseAndValidateSnapshot(const QByteArray& snapshot_json, DocumentKind kind)
-    -> Result {
+auto DocumentValidator::ValidateWellFormedJsonSnapshot(const QByteArray& snapshot_json) -> Result {
+  const auto parse_error =
+      QJsonDocument::fromJson(snapshot_json).isNull() && !snapshot_json.trimmed().isEmpty();
+  if (parse_error) {
+    return MakeError(ValidationErrorCode::kInvalidJson, "Snapshot payload is not valid JSON.");
+  }
+  return Result{
+      .document = std::nullopt,
+      .snapshot = std::nullopt,
+      .raw_snapshot_json = std::string(ToJsonView(snapshot_json)),
+      .error = std::nullopt,
+  };
+}
+
+auto DocumentValidator::ValidateBlockNoteSnapshot(const QByteArray& snapshot_json) -> Result {
   const auto json_view = ToJsonView(snapshot_json);
   const auto raw_snapshot_json = std::string(json_view);
-
-  if (kind != DocumentKind::kWikiPage && kind != DocumentKind::kTask) {
-    // nbformat/Excalidraw schema validation is out of scope here (#52/#53 own that) — just
-    // confirm the payload is well-formed JSON, so callers get a real ValidationError instead of
-    // silently persisting garbage. document/snapshot are left unset since neither
-    // Document/BlockNoteDocumentSnapshot applies to these kinds. kTask holds ordinary BlockNote
-    // content like kWikiPage (#201), so it falls through to the same validation path below.
-    const auto parse_error =
-        QJsonDocument::fromJson(snapshot_json).isNull() && !snapshot_json.trimmed().isEmpty();
-    if (parse_error) {
-      return MakeError(ValidationErrorCode::kInvalidJson, "Snapshot payload is not valid JSON.");
-    }
-    return Result{
-        .document = std::nullopt,
-        .snapshot = std::nullopt,
-        .raw_snapshot_json = raw_snapshot_json,
-        .error = std::nullopt,
-    };
-  }
 
   auto document_result = rfl::json::read<BlockNoteDocumentSnapshot>(json_view);
   if (document_result) {
@@ -357,6 +353,18 @@ auto DocumentValidator::ParseAndValidateSnapshot(const QByteArray& snapshot_json
 
   return MakeError(ValidationErrorCode::kInvalidRoot,
                    "Snapshot root must be a document object or a block array.");
+}
+
+auto DocumentValidator::ParseAndValidateSnapshot(const QByteArray& snapshot_json, DocumentKind kind)
+    -> Result {
+  const auto* descriptor = DocumentKindRegistry::Default().DescriptorFor(kind);
+  if (descriptor == nullptr || !descriptor->validator) {
+    // Only reachable when the default kind itself is not registered. BlockNote is the baseline
+    // every other content shape was added against, so validate as that rather than accept
+    // anything.
+    return ValidateBlockNoteSnapshot(snapshot_json);
+  }
+  return descriptor->validator(snapshot_json);
 }
 
 }  // namespace cppwiki::document

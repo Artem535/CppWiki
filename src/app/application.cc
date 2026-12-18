@@ -15,6 +15,7 @@
 #include "backend/backend_client.h"
 #include "core/constants.h"
 #include "core/qt_string.h"
+#include "gui/document_kind_editors.h"
 #include "gui/page.h"
 #include "plugins/executor.h"
 #include "plugins/host.h"
@@ -123,6 +124,11 @@ Application::Application(int& argc, char** argv) : qt_application_(argc, argv) {
         }
         document_sync_service_->SetBackendBootstrap(backend_client_->CurrentSyncBootstrap());
       });
+
+  // The document kinds themselves are registered before anything runs (see
+  // document::DocumentKindRegistry::Default()); their native editors live with the widgets, so
+  // they are attached here, before any document is opened.
+  gui::RegisterBuiltInDocumentKindEditors();
 
   ReloadContext();
 

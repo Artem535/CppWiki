@@ -6,30 +6,11 @@
 #include <string>
 #include <vector>
 
+#include "document/document_kind.h"
+
 namespace cppwiki::document {
 
 enum class SchemaVersion : std::int32_t { kV1 = 1 };
-
-// The content-schema/renderer discriminator for a Document (ADR-017). All kinds share the
-// same sync/lock/conflict machinery (ADR-010/ADR-013) unchanged; only the content shape
-// stored in the snapshot and how it's rendered differ per kind. kWikiPage is the default so
-// existing documents (which predate this field) round-trip as wiki pages unchanged.
-enum class DocumentKind : std::uint8_t {
-  kWikiPage,
-  kJupyterNotebook,
-  kExcalidrawCanvas,
-  kOpenApiSpec,
-  // Project board (ADR-017 follow-up): a shared task list rendered through switchable
-  // Gantt/Kanban/DataGrid views (SVAR's open-source React components), all reading/writing the
-  // same underlying tasks array — see frontend/editor/src/project/ProjectBoardView.tsx.
-  kProjectBoard,
-  // Task (Engineering Context Artifact Model Contract, #201): the unit of work handed to an
-  // external coding agent. Unlike kJupyterNotebook/kExcalidrawCanvas/kProjectBoard, its content
-  // is ordinary BlockNote JSON like kWikiPage — only the `kind` differs, so it can be identified
-  // and related (ArtifactRelation) as its own artifact kind. Structured metadata (status, owner)
-  // goes through the existing PropertyDefinition/PagePropertyValue records, not a bespoke schema.
-  kTask,
-};
 
 enum class BlockType : std::uint8_t {
   kParagraph,
@@ -93,48 +74,6 @@ struct Document {
   PageMetadata metadata;
   std::vector<Block> blocks;
 };
-
-// Persistence key for a given kind (stored as a string, not a raw integer, so on-disk records
-// stay stable across enum reordering — same convention as AccentColor's ToAccentColorKey).
-[[nodiscard]] inline auto ToDocumentKindKey(DocumentKind kind) -> std::string {
-  switch (kind) {
-    case DocumentKind::kJupyterNotebook:
-      return "jupyterNotebook";
-    case DocumentKind::kExcalidrawCanvas:
-      return "excalidrawCanvas";
-    case DocumentKind::kOpenApiSpec:
-      return "openApiSpec";
-    case DocumentKind::kProjectBoard:
-      return "projectBoard";
-    case DocumentKind::kTask:
-      return "task";
-    case DocumentKind::kWikiPage:
-      return "wikiPage";
-  }
-  return "wikiPage";
-}
-
-// Inverse of ToDocumentKindKey(); unknown, empty, or missing keys (e.g. records written before
-// this field existed) fall back to DocumentKind::kWikiPage, so existing documents round-trip
-// as wiki pages unchanged.
-[[nodiscard]] inline auto DocumentKindFromKey(const std::string& key) -> DocumentKind {
-  if (key == "jupyterNotebook") {
-    return DocumentKind::kJupyterNotebook;
-  }
-  if (key == "excalidrawCanvas") {
-    return DocumentKind::kExcalidrawCanvas;
-  }
-  if (key == "openApiSpec") {
-    return DocumentKind::kOpenApiSpec;
-  }
-  if (key == "projectBoard") {
-    return DocumentKind::kProjectBoard;
-  }
-  if (key == "task") {
-    return DocumentKind::kTask;
-  }
-  return DocumentKind::kWikiPage;
-}
 
 }  // namespace cppwiki::document
 
