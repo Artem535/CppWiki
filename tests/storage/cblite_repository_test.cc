@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include "document/meeting_document_schema.h"
+#include "meeting/meeting_recorder.h"
 #include "storage/cblite_document_repository.h"
 #include "sync/sync_bootstrap.h"
 
@@ -628,6 +631,68 @@ auto TestCbliteRepositoryOfflineEditReconnectPushPull() -> void {
 auto TestCbliteRepositoryKnowledgeRecordLifecycle() -> void;
 auto TestCbliteRepositoryArtifactRecordLifecycle() -> void;
 auto TestCbliteContextPackRecordLifecycle() -> void;
+auto TestCbliteRepositoryMeetingRecorderRoundTrip() -> void;
+
+auto TestCbliteRepositoryMeetingRecorderRoundTrip() -> void {
+  const auto test_directory =
+      std::filesystem::temp_directory_path() / "cppwiki-cblite-meeting-test" / "database";
+  std::filesystem::remove_all(test_directory);
+  cppwiki::storage::CbliteDocumentRepositoryOptions options{
+      .database_directory = test_directory,
+      .database_name = "test_meeting_db",
+  };
+  std::string document_id;
+  {
+    auto repository = std::make_shared<cppwiki::storage::CbliteDocumentRepository>(options);
+    int tick = 0;
+    cppwiki::meeting::MeetingRecorder recorder(repository, "tester", [&tick]() {
+      return "2026-12-18T10:00:0" + std::to_string(tick++) + ".000Z";
+    });
+    std::string error;
+    Require(
+        recorder.BeginCall(
+            {.call_id = "call-cblite", .workspace_id = "engineering", .title = "CBLite meeting"},
+            &error),
+        "the CBLite meeting should be created");
+    Require(recorder.AppendPhrase("call-cblite",
+                                  cppwiki::document::MeetingTranscriptPhrase{
+                                      .evidence_id = "e-cblite",
+                                      .track_id = "host#1",
+                                      .role = cppwiki::document::MeetingTrackRole::kHost,
+                                      .speaker_name = "Dana",
+                                      .start_ms = 100,
+                                      .end_ms = 900,
+                                      .text = "hello from cblite",
+                                  },
+                                  &error),
+            "the CBLite meeting phrase should be persisted");
+    Require(recorder.SetState("call-cblite", cppwiki::document::MeetingLifecycleState::kCompleted,
+                              {}, &error),
+            "the CBLite meeting should complete");
+    const auto id = recorder.DocumentIdForCall("call-cblite");
+    Require(id.has_value(), "the recorder should map the call");
+    document_id = *id;
+  }
+  {
+    auto repository = std::make_shared<cppwiki::storage::CbliteDocumentRepository>(options);
+    const auto loaded = repository->LoadDocument(document_id);
+    Require(loaded.document.has_value(), "the CBLite meeting should survive a reopen");
+    Require(loaded.document->metadata.kind == cppwiki::document::DocumentKind::kMeeting,
+            "the CBLite meeting should keep its kind");
+    cppwiki::document::MeetingDocument parsed;
+    Require(cppwiki::document::ParseMeetingDocument(loaded.document->raw_snapshot_json, &parsed,
+                                                    nullptr),
+            "the CBLite meeting snapshot should parse");
+    Require(parsed.state == cppwiki::document::MeetingLifecycleState::kCompleted,
+            "the CBLite meeting should keep its completed state");
+    Require(parsed.phrases.size() == 1 && parsed.phrases[0].evidence_id == "e-cblite",
+            "the CBLite transcript should keep its phrase and evidence id");
+    const auto values = repository->ListPagePropertyValues("engineering", document_id);
+    Require(!values.error && !values.values.empty(),
+            "the CBLite meeting typed properties should survive a reopen");
+  }
+  std::filesystem::remove_all(test_directory);
+}
 
 auto main() -> int {
   TestCbliteRepositoryAttachmentLifecycle();
@@ -643,6 +708,7 @@ auto main() -> int {
     TestCbliteRepositoryKnowledgeRecordLifecycle();
     TestCbliteRepositoryArtifactRecordLifecycle();
     TestCbliteContextPackRecordLifecycle();
+    TestCbliteRepositoryMeetingRecorderRoundTrip();
   } catch (const std::exception& e) {
     spdlog::error("Unhandled exception: {}", e.what());
     return EXIT_FAILURE;
@@ -853,7 +919,8 @@ auto TestCbliteContextPackRecordLifecycle() -> void {
                 packs.packs.front().items.front().artifact_id == "page-auth",
             "context pack items should round-trip");
 
-    Require(!repository.DeleteContextPack("pack-a").error, "deleting a context pack should succeed");
+    Require(!repository.DeleteContextPack("pack-a").error,
+            "deleting a context pack should succeed");
     Require(repository.ListContextPacks("engineering", "page-task-a").packs.empty(),
             "deleted context pack must not be listed");
   }

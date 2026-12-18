@@ -8,7 +8,7 @@
 
 namespace cppwiki::document {
 
-// Stable keys of the six built-in document kinds. These are the strings persisted in records and
+// Stable keys of the seven built-in document kinds. These are the strings persisted in records and
 // sent across the editor bridge, so they must never change. Kinds registered at runtime (ADR-021)
 // pick their own keys under the same rule.
 inline constexpr std::string_view kWikiPageKey = "wikiPage";
@@ -17,6 +17,7 @@ inline constexpr std::string_view kExcalidrawCanvasKey = "excalidrawCanvas";
 inline constexpr std::string_view kOpenApiSpecKey = "openApiSpec";
 inline constexpr std::string_view kProjectBoardKey = "projectBoard";
 inline constexpr std::string_view kTaskKey = "task";
+inline constexpr std::string_view kMeetingKey = "meeting";
 
 // The content-schema/renderer discriminator for a Document (ADR-017, ADR-021). All kinds share the
 // same sync/lock/conflict machinery (ADR-010/ADR-013) unchanged; what differs is the content shape
@@ -55,6 +56,8 @@ class DocumentKind {
   static const DocumentKind kExcalidrawCanvas;
   static const DocumentKind kOpenApiSpec;
   static const DocumentKind kProjectBoard;
+  // Meeting record (issue #249): transcript and metadata captured by the meeting call service.
+  static const DocumentKind kMeeting;
   // Task (Engineering Context Artifact Model Contract, #201): the unit of work handed to an
   // external coding agent. Its content is ordinary BlockNote JSON like kWikiPage — only the `kind`
   // differs, so it can be identified and related (ArtifactRelation) as its own artifact kind.
@@ -76,6 +79,7 @@ constexpr DocumentKind DocumentKind::kExcalidrawCanvas{kExcalidrawCanvasKey};
 constexpr DocumentKind DocumentKind::kOpenApiSpec{kOpenApiSpecKey};
 constexpr DocumentKind DocumentKind::kProjectBoard{kProjectBoardKey};
 constexpr DocumentKind DocumentKind::kTask{kTaskKey};
+constexpr DocumentKind DocumentKind::kMeeting{kMeetingKey};
 
 // Persistence key for a given kind. This is the value stored in records and sent across the editor
 // bridge, not a numeric id, so on-disk records stay stable no matter which kinds are registered

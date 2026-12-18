@@ -121,5 +121,6 @@ Component-level work tracked by the plugin-platform roadmap (issue #242):
 
 . call provider integration (audio capture + transport) as a service plugin — implemented in
 xref:architecture/Meeting_Call_Service.adoc[Meeting call service];
-. meeting document kind, transcript persistence and attachments;
+. meeting document kind and transcript persistence — implemented in
+xref:architecture/Meeting_Document_and_Transcript.adoc[Meeting document and transcript];
 . summary pipeline and live prompter consuming transcript events.

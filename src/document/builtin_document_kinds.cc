@@ -9,6 +9,7 @@
 #include "core/qt_string.h"
 #include "document/block_note_snapshot.h"
 #include "document/document_kind_registry.h"
+#include "document/meeting_document_schema.h"
 
 namespace cppwiki::document {
 namespace {
@@ -283,13 +284,57 @@ auto MakeTaskDescriptor() -> DocumentKindDescriptor {
   };
 }
 
+// A meeting record is created by the call service when a call starts, never from the "New
+// document" menu. Its content is a structured JSON snapshot holding the transcript phrases with
+// stable evidence ids; the typed properties mirror the metadata the UI and search need.
+auto MakeMeetingDescriptor() -> DocumentKindDescriptor {
+  return DocumentKindDescriptor{
+      .key = std::string(kMeetingKey),
+      .display_name = "Meeting record",
+      .user_creatable = false,
+      .validator = &ValidateMeetingSnapshotJson,
+      .payload = DocumentKindPayload::kRawJson,
+      .make_empty_snapshot = &MakeEmptyMeetingSnapshot,
+      .file_exchange = DocumentKindFileExchange{},
+      .icon_resource_path = "",
+      .property_catalog =
+          {
+              DocumentKindPropertySpec{
+                  .name = std::string(kMeetingParticipantsProperty),
+                  .value_kind = knowledge::PropertyValueKind::kTags,
+              },
+              DocumentKindPropertySpec{
+                  .name = std::string(kMeetingStartTimeProperty),
+                  .value_kind = knowledge::PropertyValueKind::kDate,
+              },
+              DocumentKindPropertySpec{
+                  .name = std::string(kMeetingEndTimeProperty),
+                  .value_kind = knowledge::PropertyValueKind::kDate,
+              },
+              DocumentKindPropertySpec{
+                  .name = std::string(kMeetingStateProperty),
+                  .value_kind = knowledge::PropertyValueKind::kSelect,
+                  .options = {"recording", "completed", "failed"},
+                  .default_values = {"recording"},
+              },
+              DocumentKindPropertySpec{
+                  .name = std::string(kMeetingSourceCallProperty),
+                  .value_kind = knowledge::PropertyValueKind::kText,
+              },
+          },
+      .editor_factory = nullptr,
+      .plain_text = &MeetingPlainTextFromSnapshot,
+  };
+}
+
 }  // namespace
 
 void RegisterBuiltInDocumentKinds(DocumentKindRegistry& registry) {
   auto descriptors = std::vector<DocumentKindDescriptor>{
       MakeWikiPageDescriptor(),         MakeJupyterNotebookDescriptor(),
       MakeExcalidrawCanvasDescriptor(), MakeOpenApiSpecDescriptor(),
-      MakeProjectBoardDescriptor(),     MakeTaskDescriptor()};
+      MakeProjectBoardDescriptor(),     MakeTaskDescriptor(),
+      MakeMeetingDescriptor()};
   for (auto& descriptor : descriptors) {
     const auto key = descriptor.key;
     const auto error = registry.Register(std::move(descriptor));

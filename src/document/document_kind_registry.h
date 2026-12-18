@@ -28,6 +28,10 @@ using DocumentKindValidator =
 using EmptySnapshotFactory =
     std::function<QByteArray(std::string_view document_id, std::string_view title)>;
 
+// Extracts the searchable plain text of a stored snapshot. Empty for kinds that do not yet
+// provide one.
+using PlainTextExtractor = std::function<std::string(const QByteArray& snapshot_json)>;
+
 // How the host hands a document's content to whatever edits it. Independent of the validator: the
 // task kind is validated as BlockNote but still travels as raw JSON.
 enum class DocumentKindPayload : std::uint8_t {
@@ -104,6 +108,8 @@ struct DocumentKindDescriptor {
   std::vector<DocumentKindPropertySpec> property_catalog;
   // Native editor for the kind. Empty means the web editor bundle renders it, routed by key.
   DocumentKindEditorFactory editor_factory;
+  // Searchable text of the stored content. Empty when the kind has no extractor yet.
+  PlainTextExtractor plain_text;
 };
 
 enum class DocumentKindRegistrationError : std::uint8_t {
@@ -132,7 +138,7 @@ class DocumentKindRegistry {
   auto operator=(DocumentKindRegistry&&) -> DocumentKindRegistry& = delete;
   ~DocumentKindRegistry();
 
-  // The process-wide registry, holding the six built-in document kinds. It outlives every other
+  // The process-wide registry, holding the seven built-in document kinds. It outlives every other
   // static object on purpose: sync threads may still resolve kinds during static destruction.
   [[nodiscard]] static auto Default() -> DocumentKindRegistry&;
 
@@ -173,9 +179,9 @@ class DocumentKindRegistry {
   std::unique_ptr<Impl> impl_;
 };
 
-// Registers the descriptors of the six built-in document kinds (see DocumentKind): wikiPage,
-// jupyterNotebook, excalidrawCanvas, openApiSpec, projectBoard and task. Kinds already present are
-// left as they are, so it is safe to call on a registry that has some of them.
+// Registers the descriptors of the seven built-in document kinds (see DocumentKind): wikiPage,
+// jupyterNotebook, excalidrawCanvas, openApiSpec, projectBoard, task and meeting. Kinds already
+// present are left as they are, so it is safe to call on a registry that has some of them.
 void RegisterBuiltInDocumentKinds(DocumentKindRegistry& registry);
 
 }  // namespace cppwiki::document

@@ -54,7 +54,8 @@ A `DocumentKindDescriptor` holds:
 
 The rules that follow from it:
 
-* The default registry holds the six built-in kinds, described in one table in
+* The default registry holds the built-in kinds (the six original kinds plus the meeting
+  record added in #249), described in one table in
   `src/document/builtin_document_kinds.cc`.
 * The host reads the descriptor and keeps no per-kind code of its own. The validator, the editor
   bridge, file import and export, the tree icons and the "New document" menu have no `switch` on

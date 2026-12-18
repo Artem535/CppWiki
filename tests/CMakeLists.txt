@@ -850,6 +850,7 @@ if(CPPWIKI_ENABLE_CBLITE_STORAGE)
   target_link_libraries(cppwiki_cblite_repository_tests
     PRIVATE
       cppwiki_document
+      cppwiki_meeting
       CBLite::cblite
       Qt6::Core
       spdlog::spdlog
@@ -1217,3 +1218,124 @@ if (CPPWIKI_ENABLE_CALL_SERVICE AND CPPWIKI_ENABLE_TRANSCRIPTION)
             COMMAND cppwiki_call_service_plugin_tests
     )
 endif ()
+
+# Meeting document kind and transcript persistence (issue #249).
+add_executable(cppwiki_meeting_document_tests
+  meeting/meeting_document_test.cc
+)
+
+target_include_directories(cppwiki_meeting_document_tests
+  PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(cppwiki_meeting_document_tests
+  PRIVATE
+    cppwiki_document
+    Qt6::Core
+)
+
+cppwiki_apply_common_options(cppwiki_meeting_document_tests)
+
+add_test(
+  NAME cppwiki_meeting_document_tests
+  COMMAND cppwiki_meeting_document_tests
+)
+
+add_executable(cppwiki_meeting_recorder_tests
+  meeting/meeting_recorder_test.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.h
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.h
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.h
+  ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
+)
+
+target_include_directories(cppwiki_meeting_recorder_tests
+  PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(cppwiki_meeting_recorder_tests
+  PRIVATE
+    cppwiki_meeting
+    cppwiki_document
+    Qt6::Core
+    spdlog::spdlog
+    reflectcpp::reflectcpp
+)
+
+cppwiki_apply_common_options(cppwiki_meeting_recorder_tests)
+
+add_test(
+  NAME cppwiki_meeting_recorder_tests
+  COMMAND cppwiki_meeting_recorder_tests
+)
+
+if (CPPWIKI_ENABLE_CALL_SERVICE AND CPPWIKI_ENABLE_TRANSCRIPTION)
+    add_executable(cppwiki_meeting_call_integration_tests
+      meeting/meeting_call_integration_test.cc
+      call/fake_call_backends.h
+      ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
+      ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.h
+      ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
+      ${CMAKE_SOURCE_DIR}/src/storage/attachment.h
+      ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.cc
+      ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.h
+      ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
+    )
+
+    target_include_directories(cppwiki_meeting_call_integration_tests
+      PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/tests
+        ${CMAKE_SOURCE_DIR}/tests/call
+        ${CMAKE_SOURCE_DIR}/tests/transcription
+    )
+
+    target_link_libraries(cppwiki_meeting_call_integration_tests
+      PRIVATE
+        cppwiki_call_service_plugin
+        cppwiki_call
+        cppwiki_meeting
+        cppwiki_plugins
+        cppwiki_transcription
+        Qt6::Core
+        spdlog::spdlog
+        reflectcpp::reflectcpp
+    )
+
+    cppwiki_apply_common_options(cppwiki_meeting_call_integration_tests)
+
+    add_test(
+      NAME cppwiki_meeting_call_integration_tests
+      COMMAND cppwiki_meeting_call_integration_tests
+    )
+endif ()
+
+add_executable(cppwiki_meeting_record_editor_tests
+  gui/meeting_record_editor_test.cc
+  ${CMAKE_SOURCE_DIR}/src/gui/meeting/meeting_record_editor.cc
+  ${CMAKE_SOURCE_DIR}/src/gui/meeting/meeting_record_editor.h
+)
+
+target_include_directories(cppwiki_meeting_record_editor_tests
+  PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(cppwiki_meeting_record_editor_tests
+  PRIVATE
+    cppwiki_document
+    Qt6::Core
+    Qt6::Widgets
+)
+
+cppwiki_apply_common_options(cppwiki_meeting_record_editor_tests)
+
+add_test(
+  NAME cppwiki_meeting_record_editor_tests
+  COMMAND cppwiki_meeting_record_editor_tests
+)

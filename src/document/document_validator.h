@@ -26,6 +26,10 @@ enum class ValidationErrorCode : std::uint8_t {
   kUnsupportedBlockType,
   kInvalidHeadingLevel,
   kInvalidChildren,
+  // Meeting record payload (issue #249): the meeting metadata or transcript does not match the
+  // documented shape.
+  kInvalidMeetingMetadata,
+  kInvalidTranscriptPhrase,
 };
 
 [[nodiscard]] auto ToString(ValidationErrorCode code) -> std::string;

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 
@@ -47,6 +48,10 @@ class CallServicePlugin final : public IPlugin {
 
  private:
   void HandleCommand(std::string_view payload);
+  void SetCallMetadata(const std::string& workspace_id, const std::string& meeting_title);
+  void ClearCallMetadata();
+  [[nodiscard]] auto WorkspaceId() const -> std::string;
+  [[nodiscard]] auto MeetingTitle() const -> std::string;
   void PublishPhrase(const std::string& call_id, const transcription::TranscribedPhrase& phrase);
   void PublishState(const std::string& call_id, call::CallState state, const std::string& reason);
 
@@ -57,6 +62,9 @@ class CallServicePlugin final : public IPlugin {
   std::unique_ptr<call::CallService> call_service_;
   std::uint64_t command_subscription_ = 0;
   std::chrono::milliseconds stop_deadline_{5000};
+  mutable std::mutex metadata_mutex_;
+  std::string workspace_id_;
+  std::string meeting_title_;
 };
 
 // Registers the call service plugin manifest and factory. Returns an empty string on success,

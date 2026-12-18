@@ -138,10 +138,22 @@ target_include_directories(cppwiki_call_harness
         ${CMAKE_SOURCE_DIR}/src
 )
 
+target_sources(cppwiki_call_harness
+        PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
+        ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.h
+        ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
+        ${CMAKE_SOURCE_DIR}/src/storage/attachment.h
+        ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.cc
+        ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.h
+        ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
+)
+
 target_link_libraries(cppwiki_call_harness
         PRIVATE
         cppwiki_call_runtime
         cppwiki_call_service_plugin
+        cppwiki_meeting
         cppwiki_plugins
         Qt6::Core
         spdlog::spdlog

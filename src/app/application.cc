@@ -1,15 +1,16 @@
 #include "app/application.h"
 
+#include <spdlog/spdlog.h>
+
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
 #include <QSettings>
 #include <QStringList>
-#include <oclero/qlementine.hpp>
 #include <filesystem>
+#include <oclero/qlementine.hpp>
 #include <optional>
-#include <spdlog/spdlog.h>
 
 #include "app/accent_color.h"
 #include "app/application_stylesheet.h"
@@ -19,6 +20,7 @@
 #include "core/qt_string.h"
 #include "gui/document_kind_editors.h"
 #include "gui/page.h"
+#include "meeting/meeting_recorder.h"
 #include "plugins/executor.h"
 #include "plugins/host.h"
 #include "storage/repository_factory.h"
@@ -178,6 +180,9 @@ Application::~Application() {
   if (plugin_executor_) {
     plugin_executor_->Stop();
   }
+  if (meeting_recorder_) {
+    meeting_recorder_->Detach();
+  }
 }
 
 int Application::Run() {
@@ -195,6 +200,14 @@ void Application::ReloadContext() {
 
   // Create document repository using factory (CBLite if available, otherwise file-based)
   auto repository = storage::RepositoryFactory::Create(*settings_);
+  if (!meeting_recorder_) {
+    meeting_recorder_ = std::make_unique<meeting::MeetingRecorder>(repository, "cppwiki-desktop");
+    if (plugin_host_ != nullptr && !meeting_recorder_->Attach(plugin_host_->Bus())) {
+      spdlog::warn("Could not attach the meeting recorder to the plugin event bus.");
+    }
+  } else {
+    meeting_recorder_->SetRepository(repository);
+  }
   auth_session_manager_->ApplySettings(*settings_);
   backend_client_->ApplySettings(*settings_);
   document_sync_service_->ApplySettings(*settings_);

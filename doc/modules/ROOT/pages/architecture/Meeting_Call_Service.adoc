@@ -12,8 +12,10 @@ first-class company context. It owns microphone capture, the call transport and 
 captured/remote audio tracks onto the xref:architecture/Transcription_Core.adoc[transcription
 core], and publishes transcribed phrases on the plugin event bus.
 
-It is W1 step 2 of the plugin-platform roadmap (issue #242, tracked by #248). Transcript
-persistence and the meeting document kind are #249; the prompter panel is #250.
+It is W1 step 2 of the plugin-platform roadmap (issue #242, tracked by #248). The call state and
+phrase events are consumed by the meeting recorder described in
+xref:architecture/Meeting_Document_and_Transcript.adoc[Meeting document and transcript] (issue
+#249); the prompter panel is #250.
 
 Source base: Sessio `codex/151-call-prompter` at `8d09bba6`, audio parts of
 `src/video/audio_capture_adapter.*`, `src/video/audio_chunker.*`, `src/video/audio_sink.h`,
@@ -38,8 +40,8 @@ It does not provide:
 * transcript persistence, meeting documents, summaries or the live prompter;
 * token issuance, token storage or secret handling — the caller supplies the LiveKit URL and token
   with the start command, and the service keeps them only for the active call and never logs them;
-* the desktop shell UI for calls (the shell registers the plugin, but the user-facing panel arrives
-  with #249/#250).
+* the desktop shell UI for starting calls (the shell registers the plugin and receives meeting
+  records, but the call/prompter panel arrives with #250).
 
 == Module layout
 
@@ -121,6 +123,8 @@ Start:
   "sample_rate": 48000,              // optional
   "host_name": "Dana",               // optional, defaults to "Host"
   "call_id": "optional-stable-id",   // optional, generated when absent
+  "workspace_id": "engineering",     // optional, defaults to "default" in the recorder
+  "meeting_title": "Weekly sync",    // optional, recorder falls back to a generated title
   "stop_deadline_ms": 5000           // optional, used when stopping this call
 }
 ----
@@ -139,7 +143,9 @@ Stop:
 {
   "call_id": "call-...",
   "state": "idle | starting | running | stopping | failed",
-  "error": ""                        // user-readable reason for failures
+  "error": "",                       // user-readable reason for failures
+  "workspace_id": "engineering",     // copied from the start command
+  "meeting_title": "Weekly sync"     // copied from the start command
 }
 ----
 
@@ -160,12 +166,15 @@ or a connection lost while running changes the active call to `failed` and leave
   "start_ms": 0,
   "end_ms": 1200,
   "text": "recognised phrase",
-  "evidence_id": "call-...:host#1:0:1200"
+  "evidence_id": "call-...:host#1:0:1200",
+  "workspace_id": "engineering",
+  "meeting_title": "Weekly sync"
 }
 ----
 
-Times are milliseconds from the start of this call. The call service owns the provisional
-`evidence_id`; persisting and re-citing those ids is the transcript-persistence task (#249).
+Times are milliseconds from the start of this call. The call service assigns `evidence_id`; the
+meeting recorder persists it unchanged in the meeting document, so citations remain stable across
+reloads and sync.
 
 Phrase delivery uses the event bus' normal at-most-once asynchronous contract. Phrases produced
 while a stop is draining are still published; once the stop budget is spent, later phrases from
@@ -241,10 +250,12 @@ rtk ./build/debug/src/call/cppwiki-call \
 ----
 
 Options: `--url`, `--token`, `--device`, `--sample-rate`, `--host-name`, `--call-id`,
-`--models-dir`, `--duration-ms` (0 waits for Ctrl+C) and `--stop-deadline-ms`. The harness registers
-the service plugin in a plugin host, publishes the start/stop commands on
-`meeting.call.command.v1`, prints `meeting.transcript.phrase.v1` payloads and exits non-zero on a
-start failure or a missing idle state after stop.
+`--workspace-id`, `--meeting-title`, `--record-dir`, `--author`, `--models-dir`, `--duration-ms`
+(0 waits for Ctrl+C) and `--stop-deadline-ms`. The harness registers the service plugin in a plugin
+host, publishes the start/stop commands on `meeting.call.command.v1`, prints
+`meeting.transcript.phrase.v1` payloads and exits non-zero on a start failure or a missing idle
+state after stop. With `--record-dir DIR` it also attaches a `MeetingRecorder` backed by a
+`FileDocumentRepository` in `DIR` and prints the resulting meeting document id.
 
 == Tests
 
@@ -264,7 +275,8 @@ timestamps, delivered off the caller thread;
 the recogniser is blocked past it.
 
 `cppwiki_call_service_plugin_tests` drives the manifest, plugin host, command/state/phrase topics
-and host stop over the full plugin event path.
+and host stop over the full plugin event path. `cppwiki_meeting_call_integration_tests` drives a
+complete call through the plugin events into a persisted meeting document.
 
 == Licensing
 

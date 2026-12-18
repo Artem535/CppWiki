@@ -73,7 +73,7 @@ class FakeEditor final : public document::DocumentKindEditor {
 
 // Kinds nothing in production knows about. The keys must outlive the DocumentKind values that
 // name them.
-const std::string kMeetingKey = "meeting";
+const std::string kMeetingKey = "meetingFixture";
 const std::string kDailyLogKey = "dailyLog";
 const std::string kBrokenEditorKey = "brokenEditor";
 
@@ -247,6 +247,8 @@ void TestBuiltInKindsKeepTheirMenuEntriesAndIcons() {
   // A task exists as a kind but is not created by hand.
   Require(FindButtonByText(menu, QStringLiteral("Task")) == nullptr,
           "a task should not be offered in the New document menu");
+  Require(FindButtonByText(menu, QStringLiteral("Meeting record")) == nullptr,
+          "a meeting record is created by calls, not offered in the New document menu");
 
   Require(gui::DocumentTreeModel::DocumentKindIconResourcePath(document::DocumentKind::kTask) ==
               QString::fromUtf8(kWikiPageIcon),
