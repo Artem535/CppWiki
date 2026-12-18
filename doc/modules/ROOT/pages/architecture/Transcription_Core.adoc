@@ -3,7 +3,8 @@
 :toc:
 :toclevels: 3
 
-*Status:* Implemented as a standalone module; not yet wired into the desktop application.
+*Status:* Implemented as a standalone module; consumed by the
+xref:architecture/Meeting_Call_Service.adoc[meeting call service] when that option is built.
 
 == Purpose
 
@@ -118,6 +119,7 @@ them, add those files to the packaging step rather than to `third_party/`.
 
 Component-level work tracked by the plugin-platform roadmap (issue #242):
 
-. call provider integration (audio capture + transport) as a service plugin;
+. call provider integration (audio capture + transport) as a service plugin — implemented in
+xref:architecture/Meeting_Call_Service.adoc[Meeting call service];
 . meeting document kind, transcript persistence and attachments;
 . summary pipeline and live prompter consuming transcript events.

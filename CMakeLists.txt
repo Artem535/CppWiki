@@ -31,6 +31,11 @@ option(
         ON
 )
 option(
+        CPPWIKI_ENABLE_CALL_SERVICE
+        "Build the meeting call capture/transport service plugin and CLI harness"
+        ON
+)
+option(
         CPPWIKI_BUILD_EDITOR_BUNDLE_WITH_APP
         "Build the frontend editor bundle before building the desktop app"
         OFF
@@ -97,6 +102,13 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
             Qt6 6.5 REQUIRED
             COMPONENTS Core DBus Gui NetworkAuth Widgets WebChannel WebEngineWidgets Svg Qml Quick QuickWidgets
     )
+endif ()
+
+# Meeting call capture/transport service plugin (issue #248): Qt Multimedia capture, LiveKit
+# transport and the sherpa-onnx engine factory. Requires transcription, so the include skips
+# itself with a status message when transcription is off.
+if (CPPWIKI_ENABLE_CALL_SERVICE AND (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS))
+    include(cmake/CallService.cmake)
 endif ()
 
 if (CPPWIKI_BUILD_DESKTOP_APP)

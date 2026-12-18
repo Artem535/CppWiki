@@ -1,0 +1,280 @@
+= Meeting Call Service
+
+:toc:
+:toclevels: 3
+
+*Status:* Implemented as a Tier A service plugin and CLI harness; not yet exposed by a shell UI.
+
+== Purpose
+
+The meeting call service brings Sessio's call audio path into CppWiki so meeting audio can become
+first-class company context. It owns microphone capture, the call transport and the mapping of
+captured/remote audio tracks onto the xref:architecture/Transcription_Core.adoc[transcription
+core], and publishes transcribed phrases on the plugin event bus.
+
+It is W1 step 2 of the plugin-platform roadmap (issue #242, tracked by #248). Transcript
+persistence and the meeting document kind are #249; the prompter panel is #250.
+
+Source base: Sessio `codex/151-call-prompter` at `8d09bba6`, audio parts of
+`src/video/audio_capture_adapter.*`, `src/video/audio_chunker.*`, `src/video/audio_sink.h`,
+`src/video/remote_audio_player.*` and `src/video/livekit_video_provider.*`.
+
+== Scope
+
+The module provides:
+
+* a service plugin (`cppwiki.meeting.call`) registered in the plugin host v0;
+* microphone capture through Qt Multimedia on a dedicated capture thread;
+* an audio-only LiveKit call transport that publishes the host microphone and turns every
+  subscribed remote audio track into mono PCM;
+* one xref:architecture/Transcription_Core.adoc[`TranscriptionEngine`] per call with a host track
+  and one track per remote participant;
+* versioned events for starting/stopping a call, call state, and transcript phrases;
+* a minimal CLI harness (`cppwiki-call`) for device selection and starting/stopping a call.
+
+It does not provide:
+
+* video, screen share or remote audio playout;
+* transcript persistence, meeting documents, summaries or the live prompter;
+* token issuance, token storage or secret handling — the caller supplies the LiveKit URL and token
+  with the start command, and the service keeps them only for the active call and never logs them;
+* the desktop shell UI for calls (the shell registers the plugin, but the user-facing panel arrives
+  with #249/#250).
+
+== Module layout
+
+The code lives under `src/call/` and `src/plugins/call_service/`, split into narrow CMake targets:
+
+[cols="1,3"]
+|===
+|Target |Contents
+
+|`cppwiki_call`
+|Engine/transport contract, `CallService`, `AudioChunker`, call types and event topics. Pure
+C++20 plus the transcription core; no Qt, LiveKit or sherpa dependency, so the lifecycle tests run
+with fake capture/transport and a fake recogniser/VAD.
+
+|`cppwiki_call_qt`
+|`QtAudioCapture`, the Qt Multimedia microphone backend. A dedicated `QThread` owns the
+`QAudioSource` and its event loop.
+
+|`cppwiki_call_livekit`
+|`LiveKitCallTransport`, the audio-only LiveKit transport. Includes only the SDK headers in its
+source file behind a pimpl.
+
+|`cppwiki_call_sherpa`
+|`MakeSherpaEngineFactory`, which locates the GigaAM v3/Silero models and builds the sherpa-onnx
+recogniser and VAD for each call.
+
+|`cppwiki_call_service_plugin`
+|`CallServicePlugin` (a `IPlugin` with `meeting.call.command.v1` in and state/phrase events out) and
+the manifest registration used by the app and the harness.
+
+|`cppwiki_call_runtime`
+|Wires the real Qt capture, LiveKit transport and sherpa engine factory into the plugin
+dependencies.
+
+|`cppwiki-call`
+|CLI harness executable built from `src/call/harness/main.cc`.
+|===
+
+`CallService` (`src/call/call_service.h`) is the seam between the backends and the transcription
+engine. It owns one active call at a time, serializes starts/stops and maps:
+
+* microphone audio to the host track and to `ICallTransport::SendLocalAudio`;
+* remote participant join/leave to `TranscriptionEngine::addTrack`/`removeTrack`;
+* remote participant audio frames to `pushAudio` with the transport's actual sample rate;
+* a participant audio-track replacement or LiveKit reconnect to `resetTrack`;
+* phrase callbacks to the plugin's `meeting.transcript.phrase.v1` publisher.
+
+Tracks carry `TrackRole::Host` for the local microphone and `TrackRole::Participant` for remote
+participants, with the display name supplied by the capture config or the remote participant.
+
+== Threads
+
+* Qt capture runs on its own `QThread`; the `QAudioSource` and device-open state never live on the
+  UI thread. `Stop` performs a blocking hand-off to that thread and releases the device before
+  returning.
+* LiveKit room callbacks run on SDK threads; each remote audio stream is drained by its own reader
+  thread. `Leave` invalidates and detaches the delegate, then joins the reader threads before
+  returning.
+* Phrase callbacks come from the transcription engine's decode worker, never from the UI thread.
+* Plugin lifecycle (`Start`/`Stop`) runs on the platform executor. A call is started/stopped either
+  through the command topic or through the plugin's direct methods.
+
+== Events
+
+The event names and payload shapes are defined in `src/call/call_events.h` and the plugin's
+manifest permissions.
+
+=== `meeting.call.command.v1` (plugin subscribes)
+
+Start:
+
+[source,json]
+----
+{
+  "action": "start",
+  "url": "wss://livekit.example",
+  "token": "[token]",
+  "input_device": "alsa_input...",   // optional, empty = default
+  "sample_rate": 48000,              // optional
+  "host_name": "Dana",               // optional, defaults to "Host"
+  "call_id": "optional-stable-id",   // optional, generated when absent
+  "stop_deadline_ms": 5000           // optional, used when stopping this call
+}
+----
+
+Stop:
+
+[source,json]
+----
+{ "action": "stop" }
+----
+
+=== `meeting.call.state.v1` (plugin publishes)
+
+[source,json]
+----
+{
+  "call_id": "call-...",
+  "state": "idle | starting | running | stopping | failed",
+  "error": ""                        // user-readable reason for failures
+}
+----
+
+A failed synchronous start (bad command, missing token, model load failure, device error, failed
+join) leaves the service idle and publishes a `failed` state with a non-empty error. A device lost
+or a connection lost while running changes the active call to `failed` and leaves it for the next
+`stop` to release. A second start while a call is active is rejected.
+
+=== `meeting.transcript.phrase.v1` (plugin publishes)
+
+[source,json]
+----
+{
+  "call_id": "call-...",
+  "track_id": "host#1 | <participant>#<n>",
+  "role": "host | participant",
+  "speaker_name": "Dana",
+  "start_ms": 0,
+  "end_ms": 1200,
+  "text": "recognised phrase",
+  "evidence_id": "call-...:host#1:0:1200"
+}
+----
+
+Times are milliseconds from the start of this call. The call service owns the provisional
+`evidence_id`; persisting and re-citing those ids is the transcript-persistence task (#249).
+
+Phrase delivery uses the event bus' normal at-most-once asynchronous contract. Phrases produced
+while a stop is draining are still published; once the stop budget is spent, later phrases from
+that call are dropped.
+
+== Stop deadline and failure policy
+
+`CallConfig::stop_deadline` (default 5 s, also accepted on the start command as
+`stop_deadline_ms`) bounds the stop. `CallService::StopCall`:
+
+. stops microphone capture;
+. leaves the call transport;
+. drains/aborts the transcription engine within the remaining budget;
+. if a decode overruns the budget, detaches the engine drain thread and returns, while closing the
+  call context so no later phrase can reach the service/plugin.
+
+Because the engine may outlive the call on an overrun, engine callbacks keep only a per-call
+shared context, never a pointer to `CallService` or to the plugin.
+
+== Build
+
+The call service is enabled by default where the desktop app or tests are built and requires the
+transcription option:
+
+[source,bash]
+----
+rtk cmake --preset debug -DCPPWIKI_ENABLE_CALL_SERVICE=ON -DCPPWIKI_ENABLE_TRANSCRIPTION=ON
+rtk cmake --build --preset debug
+----
+
+Disable it without touching the rest of the shell:
+
+[source,bash]
+----
+rtk cmake --preset debug -DCPPWIKI_ENABLE_CALL_SERVICE=OFF
+----
+
+With transcription off, the call service is skipped with a configure status message.
+`CPPWIKI_ENABLE_CALL_SERVICE` requires Qt Multimedia and downloads the prebuilt LiveKit C++ SDK
+v1.12.0 through `cmake/LiveKitSDK.cmake` (the same pinned Linux x64 archive and SHA-256 used by
+Sessio). The prebuilt Linux SDK references the versioned `CURL_OPENSSL_4` libcurl symbols; the
+configure step searches for a compatible `libcurl.so.4` and fails with an actionable error if none
+is found. Override the choice with:
+
+[source,bash]
+----
+rtk cmake --preset debug \
+  -DCPPWIKI_LIVEKIT_CURL_SHARED_LIBRARY=/path/to/libcurl.so.4
+----
+
+Model files are the same GigaAM v3 RNN-T and Silero VAD files as the transcription core. Set
+`CPPWIKI_MODELS_DIR` (or the harness' `--models-dir`) unless the models are at the installed
+`share/cppwiki/models` location.
+
+When the option is on, the desktop `Application` registers the service plugin and starts the
+plugin host; with the option off, no call code is linked. Disabling the plugin by omitting its
+registration in a future profile leaves the shell unchanged (profiles themselves are #253).
+Packaging of the LiveKit runtime libraries and model notices is still outstanding, as with #240.
+
+== CLI harness
+
+[source,bash]
+----
+# List microphone devices (id, name, * marks the platform default)
+rtk ./build/debug/src/call/cppwiki-call --list-devices
+
+# Start a call, print phrases, stop after 30 seconds
+rtk ./build/debug/src/call/cppwiki-call \
+  --url wss://livekit.example --token "$TOKEN" \
+  --device alsa_input... --host-name Dana \
+  --models-dir build/debug/transcription-models \
+  --duration-ms 30000
+----
+
+Options: `--url`, `--token`, `--device`, `--sample-rate`, `--host-name`, `--call-id`,
+`--models-dir`, `--duration-ms` (0 waits for Ctrl+C) and `--stop-deadline-ms`. The harness registers
+the service plugin in a plugin host, publishes the start/stop commands on
+`meeting.call.command.v1`, prints `meeting.transcript.phrase.v1` payloads and exits non-zero on a
+start failure or a missing idle state after stop.
+
+== Tests
+
+[source,bash]
+----
+rtk ctest --test-dir build/debug -R "cppwiki_call_service"
+----
+
+`cppwiki_call_service_tests` covers, with fake capture/transport and the real transcription engine
+with a fake VAD/recogniser:
+
+* audio chunking (10 ms frames and reset);
+* two tracks producing host/participant phrases with roles, names, call ids and monotonic
+timestamps, delivered off the caller thread;
+* second start rejection, start rollback on capture/join failure, device loss and connection loss;
+* stop flushing open phrases, releasing capture/transport and honoring the stop deadline even when
+the recogniser is blocked past it.
+
+`cppwiki_call_service_plugin_tests` drives the manifest, plugin host, command/state/phrase topics
+and host stop over the full plugin event path.
+
+== Licensing
+
+|===
+|Component |License
+
+|LiveKit C++ SDK (prebuilt, Apache-2.0)|Apache-2.0
+|Qt Multimedia|LGPL-3.0 / GPL-3.0 (uses the system Qt build)
+|C++ port of Sessio capture/transport code|AGPL-3.0 (same project)
+|===
+
+The LiveKit SDK and Qt are linked at runtime, not vendored into the repository. As with #240,
+installer/package work must ship the upstream notices once the SDK and models are bundled.

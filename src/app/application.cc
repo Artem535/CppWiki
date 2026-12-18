@@ -7,7 +7,9 @@
 #include <QSettings>
 #include <QStringList>
 #include <oclero/qlementine.hpp>
+#include <filesystem>
 #include <optional>
+#include <spdlog/spdlog.h>
 
 #include "app/accent_color.h"
 #include "app/application_stylesheet.h"
@@ -20,6 +22,10 @@
 #include "plugins/executor.h"
 #include "plugins/host.h"
 #include "storage/repository_factory.h"
+#if defined(CPPWIKI_ENABLE_CALL_SERVICE)
+#include "call/call_service_runtime.h"
+#include "plugins/call_service/call_service_plugin.h"
+#endif
 
 namespace cppwiki {
 
@@ -112,6 +118,16 @@ Application::Application(int& argc, char** argv) : qt_application_(argc, argv) {
   plugin_executor_ = std::make_unique<plugins::ThreadExecutor>();
   plugin_host_ =
       std::make_unique<plugins::PluginHost>(*plugin_executor_, plugins::PlatformServices{});
+#if defined(CPPWIKI_ENABLE_CALL_SERVICE)
+  call::CallServiceRuntimeOptions call_service_options;
+  call_service_options.app_dir =
+      std::filesystem::path(QCoreApplication::applicationDirPath().toStdString());
+  const auto call_service_error = plugins::RegisterCallServicePlugin(
+      *plugin_host_, call::MakeCallServicePluginDependencies(call_service_options));
+  if (!call_service_error.empty()) {
+    spdlog::error("Could not register the call service plugin: {}", call_service_error);
+  }
+#endif
   QObject::connect(auth_session_manager_.get(), &auth::AuthSessionManager::accessTokenChanged,
                    backend_client_.get(), &backend::BackendClient::SetAccessToken);
   QObject::connect(auth_session_manager_.get(), &auth::AuthSessionManager::accessTokenChanged,
@@ -155,10 +171,20 @@ Application::Application(int& argc, char** argv) : qt_application_(argc, argv) {
   });
 }
 
-Application::~Application() = default;
+Application::~Application() {
+  if (plugin_host_) {
+    plugin_host_->StopAll();
+  }
+  if (plugin_executor_) {
+    plugin_executor_->Stop();
+  }
+}
 
 int Application::Run() {
   main_window_.show();
+  if (plugin_host_) {
+    plugin_host_->StartAll();
+  }
   return qt_application_.exec();
 }
 
