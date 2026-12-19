@@ -1,7 +1,7 @@
 #include <spdlog/spdlog.h>
 
-#include <cstdlib>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -55,7 +55,8 @@ auth:
   Require(cfg.Host() == "0.0.0.0", "yaml bind host should be applied");
   Require(cfg.Port() == 9091, "yaml port should be applied");
   Require(cfg.LogLevel() == "warn", "yaml log level should be applied");
-  Require(cfg.auth_issuer == std::optional<std::string>{"http://localhost:9000/application/o/cpp-wiki/"},
+  Require(cfg.auth_issuer ==
+              std::optional<std::string>{"http://localhost:9000/application/o/cpp-wiki/"},
           "yaml auth issuer should be applied");
   Require(cfg.auth_audience == std::optional<std::string>{"cppwiki-desktop"},
           "yaml auth audience should be applied");
@@ -120,6 +121,57 @@ ai:
   std::filesystem::remove(config_path);
 }
 
+auto TestRuntimeConfigMatrixSectionFromYaml() -> void {
+  const auto config_path =
+      std::filesystem::temp_directory_path() / "cppwiki_runtime_config_matrix_test.yaml";
+  {
+    std::ofstream output(config_path);
+    Require(output.good(), "temporary yaml config file should be writable");
+    output << R"(bind_host: "127.0.0.1"
+port: 9093
+log_level: info
+matrix:
+  enabled: true
+  mas_url: "https://mas.example.test"
+  admin_client_id: "client-id"
+  admin_client_secret: "client-secret"
+  homeserver_url: "https://matrix.example.test"
+  server_name: "example.test"
+  token_expires_in_seconds: 1800
+)";
+  }
+
+  std::string config_arg = config_path.string();
+  char app_name[] = "cppwiki-server";
+  char config_flag[] = "--config";
+  char* argv[] = {app_name, config_flag, config_arg.data()};
+
+  const auto cfg = cppwiki::server::config::RuntimeConfig::FromCli(3, argv);
+  Require(cfg.matrix_enabled, "yaml matrix.enabled should be applied");
+  Require(cfg.matrix_mas_url == std::optional<std::string>{"https://mas.example.test"},
+          "yaml matrix.mas_url should be applied");
+  Require(cfg.matrix_admin_client_id == std::optional<std::string>{"client-id"},
+          "yaml matrix.admin_client_id should be applied");
+  Require(cfg.matrix_admin_client_secret == std::optional<std::string>{"client-secret"},
+          "yaml matrix.admin_client_secret should be applied");
+  Require(cfg.matrix_homeserver_url == std::optional<std::string>{"https://matrix.example.test"},
+          "yaml matrix.homeserver_url should be applied");
+  Require(cfg.matrix_server_name == std::optional<std::string>{"example.test"},
+          "yaml matrix.server_name should be applied");
+  Require(cfg.matrix_token_expires_in_seconds == std::optional<std::uint32_t>{1800},
+          "yaml matrix.token_expires_in_seconds should be applied");
+
+  const auto yaml = cfg.ToStaticConfigYaml();
+  Require(yaml.find("matrix-config:") != std::string::npos,
+          "static config must contain matrix-config component");
+  Require(yaml.find("handler-matrix-token:") != std::string::npos,
+          "static config must contain the matrix token handler");
+  Require(yaml.find("path: /api/v1/chat/matrix-token") != std::string::npos,
+          "static config must contain the matrix token handler path");
+
+  std::filesystem::remove(config_path);
+}
+
 auto TestStaticConfigGeneration() -> void {
   cppwiki::server::config::RuntimeConfig cfg =
       cppwiki::server::config::RuntimeConfig::FromDefaults();
@@ -169,6 +221,7 @@ auto main() -> int {
   TestRuntimeConfigFromYaml();
   TestRuntimeConfigOverrides();
   TestRuntimeConfigAiSectionFromYaml();
+  TestRuntimeConfigMatrixSectionFromYaml();
   TestStaticConfigGeneration();
 
   spdlog::info("cppwiki_server_config_tests passed");

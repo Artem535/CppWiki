@@ -291,6 +291,26 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 
 void MainWindow::SetContext(AppContext* context) {
   context_ = context;
+#if defined(CPPWIKI_ENABLE_MATRIX)
+  if (context_ != nullptr && chat_page_ != nullptr) {
+    auto* matrix_page = static_cast<gui::MatrixChatPage*>(chat_page_);
+    matrix_page->SetBackendClient(context_->backend_client);
+    connect(context_->backend_client, &backend::BackendClient::statusChanged, matrix_page,
+            [matrix_page](backend::BackendConnectionState state, const QString&) {
+              if (state == backend::BackendConnectionState::kReachable) {
+                matrix_page->RequestBrokerToken();
+              }
+            });
+    if (context_->auth_session_manager != nullptr) {
+      connect(context_->auth_session_manager, &auth::AuthSessionManager::accessTokenChanged,
+              matrix_page, [matrix_page](const QString& access_token) {
+                if (!access_token.trimmed().isEmpty()) {
+                  matrix_page->RequestBrokerToken();
+                }
+              });
+    }
+  }
+#endif
   if (properties_strip_widget_ != nullptr && context_ != nullptr) {
     properties_strip_widget_->SetRepository(context_->document_repository);
   }

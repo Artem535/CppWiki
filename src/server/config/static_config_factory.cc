@@ -1,10 +1,9 @@
 #include "server/config/static_config_factory.h"
 
+#include <map>
+#include <optional>
 #include <rfl/Rename.hpp>
 #include <rfl/yaml/write.hpp>
-
-#include <optional>
-#include <map>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -82,8 +81,19 @@ struct AiConfigComponentConfig final {
   rfl::Rename<"timeout_seconds", std::uint32_t> timeout_seconds{30};
 };
 
+struct MatrixConfigComponentConfig final {
+  bool enabled{false};
+  rfl::Rename<"mas_url", std::string> mas_url;
+  rfl::Rename<"admin_client_id", std::string> admin_client_id;
+  rfl::Rename<"admin_client_secret", std::string> admin_client_secret;
+  rfl::Rename<"homeserver_url", std::string> homeserver_url;
+  rfl::Rename<"server_name", std::string> server_name;
+  rfl::Rename<"token_expires_in_seconds", std::uint32_t> token_expires_in_seconds{0};
+};
+
 struct HttpClientMiddlewarePipelineConfig final {
-  struct Middlewares final {} middlewares{};
+  struct Middlewares final {
+  } middlewares{};
 };
 
 struct HttpClientConfig final {
@@ -119,8 +129,10 @@ struct ComponentsConfig final {
   rfl::Rename<"handler-workspaces", ProtectedHandlerConfig> handler_workspaces;
   rfl::Rename<"handler-protected-page", ProtectedHandlerConfig> handler_protected_page;
   rfl::Rename<"handler-ai-chat", ProtectedHandlerConfig> handler_ai_chat;
+  rfl::Rename<"handler-matrix-token", ProtectedHandlerConfig> handler_matrix_token;
   rfl::Rename<"sync-config", SyncBootstrapComponentConfig> sync_config{};
   rfl::Rename<"ai-config", AiConfigComponentConfig> ai_config{};
+  rfl::Rename<"matrix-config", MatrixConfigComponentConfig> matrix_config{};
 };
 
 struct MainTaskProcessorConfig final {
@@ -145,8 +157,7 @@ struct CoroPoolConfig final {
 struct ComponentsManagerConfig final {
   rfl::Rename<"coro_pool", CoroPoolConfig> coro_pool{};
   rfl::Rename<"task_processors", TaskProcessorsConfig> task_processors{};
-  rfl::Rename<"default_task_processor", std::string> default_task_processor{
-      "main-task-processor"};
+  rfl::Rename<"default_task_processor", std::string> default_task_processor{"main-task-processor"};
   ComponentsConfig components;
 };
 
@@ -183,8 +194,8 @@ auto MakePublicHandler(std::string path, std::string method) -> PublicHandlerCon
   };
 }
 
-auto MakeProtectedHandler(std::string path, std::string method,
-                          const ServerAuthConfig& auth_config) -> ProtectedHandlerConfig {
+auto MakeProtectedHandler(std::string path, std::string method, const ServerAuthConfig& auth_config)
+    -> ProtectedHandlerConfig {
   return ProtectedHandlerConfig{
       .path = std::move(path),
       .method = std::move(method),
@@ -223,20 +234,33 @@ auto MakeAiConfig(const ServerAiConfig& ai_config) -> AiConfigComponentConfig {
   return result;
 }
 
+auto MakeMatrixConfig(const ServerMatrixConfig& matrix_config) -> MatrixConfigComponentConfig {
+  return MatrixConfigComponentConfig{
+      .enabled = matrix_config.enabled,
+      .mas_url = matrix_config.mas_url.value_or(""),
+      .admin_client_id = matrix_config.admin_client_id.value_or(""),
+      .admin_client_secret = matrix_config.admin_client_secret.value_or(""),
+      .homeserver_url = matrix_config.homeserver_url.value_or(""),
+      .server_name = matrix_config.server_name.value_or(""),
+      .token_expires_in_seconds = matrix_config.token_expires_in_seconds.value_or(0),
+  };
+}
+
 auto MakeStaticConfig(const std::string& host, std::uint16_t port, const std::string& log_level,
                       const ServerAuthConfig& auth_config, const ServerSyncConfig& sync_config,
-                      const ServerAiConfig& ai_config, bool swagger_enabled) -> StaticConfig {
+                      const ServerAiConfig& ai_config, const ServerMatrixConfig& matrix_config,
+                      bool swagger_enabled) -> StaticConfig {
   ComponentsConfig components{
       .logging = MakeLoggingConfig(log_level),
       .server = MakeServerConfig(host, port),
       .handler_health = MakePublicHandler("/api/v1/health", "GET"),
       .handler_options = MakePublicHandler("/api/v1/health", "OPTIONS"),
-      .handler_openapi =
-          swagger_enabled ? std::make_optional(MakePublicHandler("/api/v1/openapi.json", "GET"))
-                          : std::nullopt,
-      .handler_swagger_ui =
-          swagger_enabled ? std::make_optional(MakePublicHandler("/swagger/", "GET"))
-                          : std::nullopt,
+      .handler_openapi = swagger_enabled
+                             ? std::make_optional(MakePublicHandler("/api/v1/openapi.json", "GET"))
+                             : std::nullopt,
+      .handler_swagger_ui = swagger_enabled
+                                ? std::make_optional(MakePublicHandler("/swagger/", "GET"))
+                                : std::nullopt,
       .handler_locks =
           MakeProtectedHandler("/api/v1/locks/{document_id}", "GET,POST,PUT,DELETE", auth_config),
       .handler_presence =
@@ -246,8 +270,11 @@ auto MakeStaticConfig(const std::string& host, std::uint16_t port, const std::st
       .handler_workspaces = MakeProtectedHandler("/api/v1/workspaces", "GET,POST", auth_config),
       .handler_protected_page = MakeProtectedHandler("/api/v1/protected", "GET", auth_config),
       .handler_ai_chat = MakeProtectedHandler("/api/v1/ai/chat", "POST", auth_config),
+      .handler_matrix_token =
+          MakeProtectedHandler("/api/v1/chat/matrix-token", "POST", auth_config),
       .sync_config = MakeSyncBootstrapConfig(sync_config),
       .ai_config = MakeAiConfig(ai_config),
+      .matrix_config = MakeMatrixConfig(matrix_config),
   };
 
   return StaticConfig{
@@ -261,11 +288,11 @@ auto MakeStaticConfig(const std::string& host, std::uint16_t port, const std::st
 }  // namespace
 
 auto MakeStaticConfigYaml(const std::string& host, std::uint16_t port, const std::string& log_level,
-                          const ServerAuthConfig& auth_config,
-                          const ServerSyncConfig& sync_config, const ServerAiConfig& ai_config,
+                          const ServerAuthConfig& auth_config, const ServerSyncConfig& sync_config,
+                          const ServerAiConfig& ai_config, const ServerMatrixConfig& matrix_config,
                           bool swagger_enabled) -> std::string {
   return rfl::yaml::write(MakeStaticConfig(host, port, log_level, auth_config, sync_config,
-                                           ai_config, swagger_enabled)) +
+                                           ai_config, matrix_config, swagger_enabled)) +
          "\n";
 }
 

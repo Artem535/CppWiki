@@ -15,12 +15,16 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QTextBrowser>
 #include <QTextCursor>
+#include <QUuid>
 #include <QVBoxLayout>
 #include <utility>
+
+#include "backend/backend_client.h"
 
 namespace cppwiki::gui {
 
@@ -100,6 +104,64 @@ MatrixChatPage::~MatrixChatPage() {
   if (connection_ != nullptr) {
     connection_->stopSync();
   }
+}
+
+void MatrixChatPage::SetBackendClient(backend::BackendClient* backend) {
+  backend_client_ = backend;
+  if (backend_client_ != nullptr && backend_client_->HasAccessToken() &&
+      !backend_client_->BaseUrl().trimmed().isEmpty()) {
+    RequestBrokerToken();
+  }
+}
+
+auto MatrixChatPage::DeviceId() const -> QString {
+  QSettings settings;
+  QString device_id = settings.value(QStringLiteral("chat/matrixDeviceId")).toString();
+  if (device_id.size() < 10) {
+    device_id = QStringLiteral("cppwiki-") +
+                QUuid::createUuid().toString(QUuid::WithoutBraces).remove(QLatin1Char('-'));
+    settings.setValue(QStringLiteral("chat/matrixDeviceId"), device_id);
+  }
+  return device_id;
+}
+
+void MatrixChatPage::RequestBrokerToken() {
+  if (backend_client_ == nullptr || broker_request_in_flight_ ||
+      connection_ != nullptr && connection_->isLoggedIn()) {
+    return;
+  }
+  if (!backend_client_->HasAccessToken() || backend_client_->BaseUrl().trimmed().isEmpty()) {
+    return;
+  }
+
+  broker_request_in_flight_ = true;
+  backend_client_->RequestMatrixToken(
+      DeviceId(), [this](bool ok, const backend::MatrixTokenResult& result, const QString& error) {
+        broker_request_in_flight_ = false;
+        if (!ok) {
+          SetStatus(
+              QStringLiteral("Could not open Matrix chat from the CppWiki session: %1").arg(error));
+          return;
+        }
+        ApplyBrokerToken(result);
+      });
+}
+
+void MatrixChatPage::ApplyBrokerToken(const backend::MatrixTokenResult& result) {
+  const QUrl homeserver(result.homeserver_url);
+  if (!homeserver.isValid() || homeserver.host().isEmpty() || result.user_id.isEmpty() ||
+      result.device_id.isEmpty() || result.access_token.isEmpty()) {
+    SetStatus(QStringLiteral("The CppWiki backend returned an incomplete Matrix session."));
+    return;
+  }
+  homeserver_edit_->setText(result.homeserver_url);
+  user_edit_->setText(result.user_id);
+  password_edit_->clear();
+  const std::uint64_t generation = ++connection_generation_;
+  SetStatus(QStringLiteral("Connecting with the CppWiki session..."));
+  ResetForConnect();
+  auto* active = CreateConnection(generation);
+  active->assumeIdentity(result.user_id, result.device_id, result.access_token);
 }
 
 void MatrixChatPage::SetStatus(const QString& message) {

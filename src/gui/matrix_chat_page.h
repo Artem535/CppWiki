@@ -18,6 +18,11 @@ class Connection;
 class Room;
 }  // namespace Quotient
 
+namespace cppwiki::backend {
+class BackendClient;
+struct MatrixTokenResult;
+}  // namespace cppwiki::backend
+
 namespace cppwiki::gui {
 
 // Matrix chat rail page built on libQuotient (issue #282). First slice: homeserver + user id +
@@ -32,10 +37,18 @@ class MatrixChatPage final : public QWidget {
   MatrixChatPage(const MatrixChatPage&) = delete;
   auto operator=(const MatrixChatPage&) -> MatrixChatPage& = delete;
 
+  // Enables the "CppWiki session -> Matrix token" path: when the CppWiki backend has an
+  // authenticated session, RequestBrokerToken() asks it for a Matrix token and immediately
+  // assumes that identity. The manual password / SSO controls remain as fallbacks.
+  void SetBackendClient(backend::BackendClient* backend);
+  void RequestBrokerToken();
+
  private:
   void Connect();
   void ConnectWithSso();
   void RestoreSession();
+  void ApplyBrokerToken(const backend::MatrixTokenResult& result);
+  [[nodiscard]] auto DeviceId() const -> QString;
   void ResetForConnect();
   auto CreateConnection(std::uint64_t generation) -> Quotient::Connection*;
   void RefreshRooms();
@@ -58,6 +71,8 @@ class MatrixChatPage final : public QWidget {
   QPushButton* send_button_ = nullptr;
   QString selected_room_id_;
   QList<QMetaObject::Connection> room_connections_;
+  backend::BackendClient* backend_client_ = nullptr;
+  bool broker_request_in_flight_ = false;
   std::uint64_t connection_generation_ = 0;
 };
 

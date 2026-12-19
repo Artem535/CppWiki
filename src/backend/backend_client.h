@@ -1,12 +1,11 @@
 #ifndef CPPWIKI_SRC_BACKEND_BACKEND_CLIENT_H_
 #define CPPWIKI_SRC_BACKEND_BACKEND_CLIENT_H_
 
-#include <functional>
 #include <QObject>
 #include <QString>
 #include <QStringList>
-
 #include <cstdint>
+#include <functional>
 
 #include "sync/sync_bootstrap.h"
 
@@ -34,6 +33,17 @@ struct DocumentAccessState final {
   QString status_text;
 };
 
+struct MatrixTokenResult final {
+  QString homeserver_url;
+  QString user_id;
+  QString device_id;
+  QString access_token;
+  QString expires_at;
+};
+
+using MatrixTokenCallback =
+    std::function<void(bool success, const MatrixTokenResult& result, const QString& message)>;
+
 class BackendClient final : public QObject {
   Q_OBJECT
 
@@ -43,6 +53,8 @@ class BackendClient final : public QObject {
   void ApplySettings(const ProgramSettings& settings);
   void RefreshHealth();
   void SetAccessToken(QString access_token);
+  void RequestMatrixToken(const QString& device_id, MatrixTokenCallback callback);
+  [[nodiscard]] auto HasAccessToken() const -> bool;
   void CreateWorkspace(const QString& workspace_id,
                        std::function<void(bool success, QString message)> callback);
   void OpenDocumentViewSession(const QString& document_id,
@@ -58,7 +70,7 @@ class BackendClient final : public QObject {
   [[nodiscard]] auto StatusText() const -> const QString&;
   [[nodiscard]] auto CurrentSyncBootstrap() const -> const sync::SyncBootstrap&;
 
-signals:
+ signals:
   void statusChanged(cppwiki::backend::BackendConnectionState state, const QString& status_text);
   void syncBootstrapChanged();
   void documentAccessInvalidated(const QString& document_id, const QString& lock_owner,

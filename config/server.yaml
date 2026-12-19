@@ -33,6 +33,21 @@ ai:
    # hitting spurious "Timeout happened" / 502 errors. Default: 30.
    timeout_seconds: 30
 
+# Matrix chat token broker (issue #282 follow-up). When enabled, the authenticated desktop
+# asks cppwiki_server for a Matrix access token; the server uses the MAS Admin API with a
+# client-credentials admin client and keeps those credentials server-side. Prefer the
+# CPPWIKI_MATRIX_ADMIN_CLIENT_SECRET environment variable over committing a real secret.
+matrix:
+   enabled: false
+   mas_url: http://127.0.0.1:8080
+   admin_client_id: ""
+   admin_client_secret: ""
+   homeserver_url: http://127.0.0.1:8008
+   server_name: localhost
+   # 0 means the personal session token does not expire. Set a positive value to let MAS
+   # expire the token and make the desktop request a fresh one through the same broker.
+   token_expires_in_seconds: 0
+
 # telemetry:
 #   enabled: false
 #   service_name: cppwiki-server

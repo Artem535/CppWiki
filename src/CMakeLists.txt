@@ -605,6 +605,8 @@ if (CPPWIKI_BUILD_SERVER)
             server/assets/swagger_ui_page.h
             server/components/ai_config_component.cc
             server/components/ai_config_component.h
+            server/components/matrix_config_component.cc
+            server/components/matrix_config_component.h
             server/components/cppwiki_server_component.cc
             server/components/cppwiki_server_component.h
             server/components/sync_bootstrap_component.cc
@@ -623,6 +625,8 @@ if (CPPWIKI_BUILD_SERVER)
             server/handlers/options_handler.h
             server/handlers/lock_handler.cc
             server/handlers/lock_handler.h
+            server/handlers/matrix_token_handler.cc
+            server/handlers/matrix_token_handler.h
             server/handlers/presence_handler.cc
             server/handlers/presence_handler.h
             server/handlers/sync_config_handler.cc
@@ -639,6 +643,8 @@ if (CPPWIKI_BUILD_SERVER)
             server/middleware/logging_middleware.h
             server/service/ai_chat_service.cc
             server/service/ai_chat_service.h
+            server/service/matrix_token_service.cc
+            server/service/matrix_token_service.h
             server/service/lock_service.cc
             server/service/lock_service.h
             server/service/presence_service.cc
@@ -652,6 +658,7 @@ if (CPPWIKI_BUILD_SERVER)
             server/dto/response_envelope.h
             server/dto/health_response.cc
             server/dto/health_response.h
+            server/dto/matrix_token_response.h
             server/dto/lock_response.cc
             server/dto/lock_response.h
             server/dto/presence_response.cc
