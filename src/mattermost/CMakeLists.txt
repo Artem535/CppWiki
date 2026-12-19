@@ -1,6 +1,6 @@
 # Mattermost native client PoC (issue #278): REST v4 + WebSocket, the transport part of the
-# Rocket.Chat-like chat direction. Not linked into cppwiki_app yet -- tests consume it until a
-# chat surface/plugin wiring lands.
+# Rocket.Chat-like chat direction. cppwiki_app links it for the Chat rail mode; tests and the
+# CLI harness also consume it directly.
 
 add_library(cppwiki_mattermost STATIC
         mattermost_client.cc

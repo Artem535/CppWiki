@@ -701,7 +701,7 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
 endif ()
 
 # Mattermost native client PoC (issue #278): REST v4 + WebSocket transport for the
-# Rocket.Chat-like chat direction. Not linked into the app yet; tests consume it.
+# Rocket.Chat-like chat direction; the desktop app links it for the Chat rail mode.
 if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     add_subdirectory(mattermost)
     if (CPPWIKI_BUILD_DESKTOP_APP)
