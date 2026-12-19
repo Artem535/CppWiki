@@ -5,11 +5,13 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <rfl/json/write.hpp>
 #include <string>
 #include <string_view>
 
 #include "core/constants.h"
 #include "server/config/runtime_config.h"
+#include "server/dto/matrix_token_response.h"
 
 namespace {
 
@@ -176,6 +178,24 @@ matrix:
   std::filesystem::remove(config_path);
 }
 
+auto TestMatrixTokenResultDtoIncludesSessionId() -> void {
+  const cppwiki::server::dto::MatrixTokenResultDto result{
+      "https://matrix.example.test",
+      "@alice:example.test",
+      "cppwiki-device-1",
+      "dummy",
+      std::optional<std::string>{"2026-12-19T12:00:00Z"},
+      "mas-session-123",
+  };
+  const auto json_string = rfl::json::write(result);
+
+  Require(json_string.find("\"sessionId\":\"mas-session-123\"") != std::string::npos,
+          "matrix token result must expose the MAS personal session id");
+  Require(
+      json_string.find("\"homeserverUrl\":\"https://matrix.example.test\"") != std::string::npos,
+      "matrix token result must expose the homeserver url");
+}
+
 auto TestStaticConfigGeneration() -> void {
   cppwiki::server::config::RuntimeConfig cfg =
       cppwiki::server::config::RuntimeConfig::FromDefaults();
@@ -226,6 +246,7 @@ auto main() -> int {
   TestRuntimeConfigOverrides();
   TestRuntimeConfigAiSectionFromYaml();
   TestRuntimeConfigMatrixSectionFromYaml();
+  TestMatrixTokenResultDtoIncludesSessionId();
   TestStaticConfigGeneration();
 
   spdlog::info("cppwiki_server_config_tests passed");

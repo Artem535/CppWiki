@@ -1416,6 +1416,18 @@ target_link_libraries(cppwiki_prompter_generation_runner_tests PRIVATE cppwiki_p
 cppwiki_apply_common_options(cppwiki_prompter_generation_runner_tests)
 add_test(NAME cppwiki_prompter_generation_runner_tests COMMAND cppwiki_prompter_generation_runner_tests)
 
+# Matrix token wire contract (issue #282): the broker response must round-trip sessionId.
+add_executable(cppwiki_backend_matrix_token_tests
+  backend/matrix_token_result_test.cc
+)
+target_include_directories(cppwiki_backend_matrix_token_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_backend_matrix_token_tests
+  PRIVATE
+    Qt6::Core
+)
+cppwiki_apply_common_options(cppwiki_backend_matrix_token_tests)
+add_test(NAME cppwiki_backend_matrix_token_tests COMMAND cppwiki_backend_matrix_token_tests)
+
 # Mattermost native client PoC (issue #278): REST v4 + WebSocket client against local stubs.
 add_executable(cppwiki_mattermost_tests
   mattermost/mattermost_client_test.cc

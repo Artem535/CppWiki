@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 
+#include "backend/matrix_token_result.h"
 #include "sync/sync_bootstrap.h"
 
 class QNetworkAccessManager;
@@ -31,15 +32,6 @@ struct DocumentAccessState final {
   bool local_only = false;
   QString lock_owner;
   QString status_text;
-};
-
-struct MatrixTokenResult final {
-  QString homeserver_url;
-  QString user_id;
-  QString device_id;
-  QString access_token;
-  QString expires_at;
-  QString session_id;
 };
 
 using MatrixTokenCallback =

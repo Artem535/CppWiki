@@ -151,10 +151,11 @@ The first integration slice is behind the off-by-default CMake option
   libQuotient's `AccountSettings` (homeserver, device id, device name) and libQuotient writes
   the access token to the OS keychain. On the next start the page reads the stored account and
   token and calls `assumeIdentity()` to restore the session without another login prompt.
-  Token refresh/expiry and logout are follow-ups; without a valid persisted token the user is
-  sent through the browser SSO again. This gives the intended "one Authentik login" UX at the
-  credential level: Authentik's browser session is reused by the Matrix SSO redirect, while
-  each service still receives its own token.
+  Token refresh/expiry and logout are handled by the broker lifecycle described in
+  xref:architecture/adr/ADR-022-matrix-chat-token-broker.adoc[ADR-022]; without a valid
+  persisted token the user goes through the broker or the browser SSO again. This gives the
+  intended "one Authentik login" UX at the credential level: Authentik's browser session is
+  reused by the Matrix SSO redirect, while each service still receives its own token.
 
 Verified on the spike environment by configuring with `-DCPPWIKI_ENABLE_MATRIX=ON` and the
 local libQuotient prefix, building `cppwiki_app`, and starting it offscreen for 8 seconds

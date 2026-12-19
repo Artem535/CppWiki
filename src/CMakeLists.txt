@@ -135,6 +135,7 @@ qt_add_executable(cppwiki_app
         auth/auth_token_store.h
         backend/backend_client.cc
         backend/backend_client.h
+        backend/matrix_token_result.h
         bridge/editor_bridge.cc
         bridge/editor_bridge.h
         core/constants.h

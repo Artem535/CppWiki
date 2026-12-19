@@ -73,7 +73,10 @@ The response also carries a `sessionId`. When a token has an `expiresAt`, the de
 a broker refresh before expiry. When the CppWiki session signs out, the desktop calls the
 matching authenticated `POST /api/v1/chat/matrix-token/revoke` endpoint with that `sessionId`;
 the server verifies that the MAS personal session belongs to the current user before revoking
-it. The stored local Matrix account/keychain entry and Matrix device cleanup remain follow-ups.
+it. A broker refresh revokes the previous personal session. Sign-out also logs out the
+libQuotient connection, which performs a best-effort Matrix `/logout` and removes the local
+keychain entry, account settings and local database; a fallback cleanup runs if that logout
+fails.
 
 == Consequences
 
@@ -96,9 +99,10 @@ it. The stored local Matrix account/keychain entry and Matrix device cleanup rem
   stable link attribute.
 * Personal-session expiry and refresh are handled by the desktop timer; sign-out revokes the
   known `sessionId` when the CppWiki sign-out signal arrives. With
-  `token_expires_in_seconds: 0`, a token lives until revoked. Local keychain/account cleanup,
-  device cleanup and revoking all sessions if the desktop loses its stored `sessionId` remain
-  follow-ups.
+  `token_expires_in_seconds: 0`, a token lives until revoked. Local keychain/account/database
+  cleanup is handled by libQuotient logout with a fallback; Matrix device cleanup is
+  best-effort. Revoking all sessions if the desktop loses its stored `sessionId` remains a
+  follow-up.
 * Only MAS/Synapse standard token introspection and Admin API availability are assumed; the
   endpoint must be revisited if MAS changes the admin API.
 * LiveKit call tokens will follow the same server-side pattern (issue from the authenticated

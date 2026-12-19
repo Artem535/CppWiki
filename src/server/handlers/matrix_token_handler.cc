@@ -59,6 +59,7 @@ auto MatrixTokenHandler::HandleRequestJsonThrow(
                                             .device_id = result.device_id,
                                             .access_token = result.access_token,
                                             .expires_at = result.expires_at,
+                                            .session_id = result.session_id,
                                         });
   } catch (const std::invalid_argument& exception) {
     response.SetStatus(userver::server::http::HttpStatus::kBadRequest);

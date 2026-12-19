@@ -10,6 +10,8 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QDir>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -19,6 +21,7 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStandardPaths>
 #include <QTextBrowser>
 #include <QTextCursor>
 #include <QTimer>
@@ -162,18 +165,81 @@ void MatrixChatPage::HandleAuthTokenChanged(const QString& access_token) {
   const QString session_id = broker_session_id_;
   broker_session_id_.clear();
   QSettings().remove(QStringLiteral("chat/matrixSessionId"));
-  if (backend_client_ != nullptr && !session_id.isEmpty()) {
-    backend_client_->RevokeMatrixToken(session_id, [](bool, const QString&) {});
-  }
+  RevokeBrokerSession(session_id);
 
+  const QString user_id =
+      connection_ != nullptr ? connection_->userId() : user_edit_->text().trimmed();
+  const QString device_id = connection_ != nullptr ? connection_->deviceId()
+                                                   : Quotient::AccountSettings(user_id).deviceId();
   ++connection_generation_;
   if (connection_ != nullptr) {
-    connection_->stopSync();
-    connection_->deleteLater();
-    connection_ = nullptr;
+    DisconnectConnection();
+  } else {
+    CleanupLocalAccount(user_id, device_id);
   }
   ResetForConnect();
   SetStatus(QStringLiteral("Signed out of CppWiki; Matrix chat is disconnected."));
+}
+
+void MatrixChatPage::RevokeBrokerSession(const QString& session_id) {
+  if (session_id.trimmed().isEmpty() || backend_client_ == nullptr) {
+    return;
+  }
+  backend_client_->RevokeMatrixToken(session_id, [](bool, const QString&) {});
+}
+
+void MatrixChatPage::DisconnectConnection() {
+  Quotient::Connection* active = connection_;
+  connection_ = nullptr;
+  if (active == nullptr) {
+    return;
+  }
+  if (!active->isLoggedIn()) {
+    const QString user_id = active->userId();
+    const QString device_id = active->deviceId();
+    active->deleteLater();
+    CleanupLocalAccount(user_id, device_id);
+    return;
+  }
+
+  // libQuotient's logout() calls Matrix /logout and removes the keychain entry, the account
+  // settings and the local database. If the token has already been revoked server-side it
+  // treats the Unauthorized response as a successful logout; on a real failure the future is
+  // cancelled and we still clear local state so a stale session cannot be restored.
+  auto* watcher = new QFutureWatcher<void>(this);
+  connect(watcher, &QFutureWatcher<void>::finished, this, [this, active, watcher]() {
+    if (watcher->isCanceled()) {
+      CleanupLocalAccount(active->userId(), active->deviceId());
+      active->deleteLater();
+    }
+    watcher->deleteLater();
+  });
+  watcher->setFuture(active->logout());
+}
+
+void MatrixChatPage::CleanupLocalAccount(const QString& user_id, const QString& device_id) {
+  if (user_id.isEmpty()) {
+    return;
+  }
+  const auto delete_keychain_entry = [](const QString& key) {
+    auto* job = new QKeychain::DeletePasswordJob(qAppName());
+    job->setAutoDelete(true);
+    job->setKey(key);
+    job->start();
+  };
+  delete_keychain_entry(user_id);
+  delete_keychain_entry(user_id + QStringLiteral("-Pickle"));
+
+  Quotient::AccountSettingsGroup accounts;
+  accounts.remove(user_id);
+
+  if (!device_id.isEmpty()) {
+    QString mxid_for_db = user_id;
+    mxid_for_db.replace(QLatin1Char(':'), QLatin1Char('_'));
+    const QString database_dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) +
+                                 QLatin1Char('/') + mxid_for_db + QLatin1Char('/') + device_id;
+    QDir(database_dir).removeRecursively();
+  }
 }
 
 void MatrixChatPage::ApplyBrokerToken(const backend::MatrixTokenResult& result) {
@@ -186,14 +252,19 @@ void MatrixChatPage::ApplyBrokerToken(const backend::MatrixTokenResult& result) 
   homeserver_edit_->setText(result.homeserver_url);
   user_edit_->setText(result.user_id);
   password_edit_->clear();
+  if (!broker_session_id_.isEmpty() && broker_session_id_ != result.session_id) {
+    RevokeBrokerSession(broker_session_id_);
+  }
   broker_session_id_ = result.session_id;
-  if (!result.session_id.isEmpty()) {
-    QSettings().setValue(QStringLiteral("chat/matrixSessionId"), result.session_id);
+  if (broker_session_id_.isEmpty()) {
+    QSettings().remove(QStringLiteral("chat/matrixSessionId"));
+  } else {
+    QSettings().setValue(QStringLiteral("chat/matrixSessionId"), broker_session_id_);
   }
   const std::uint64_t generation = ++connection_generation_;
   SetStatus(QStringLiteral("Connecting with the CppWiki session..."));
   ResetForConnect();
-  auto* active = CreateConnection(generation);
+  auto* active = CreateConnection(generation, homeserver);
   active->assumeIdentity(result.user_id, result.device_id, result.access_token);
 
   if (!result.expires_at.isEmpty()) {
@@ -243,12 +314,18 @@ void MatrixChatPage::RestoreSession() {
     if (access.isEmpty()) {
       return;
     }
+    if (broker_request_in_flight_ || connection_ != nullptr ||
+        (backend_client_ != nullptr && backend_client_->HasAccessToken())) {
+      // The CppWiki session owns the Matrix identity; do not let a manual session saved in
+      // the keychain override the brokered one.
+      return;
+    }
     homeserver_edit_->setText(homeserver.toString());
     user_edit_->setText(user_id);
     const std::uint64_t generation = ++connection_generation_;
     SetStatus(QStringLiteral("Restoring Matrix session..."));
     ResetForConnect();
-    auto* active = CreateConnection(generation);
+    auto* active = CreateConnection(generation, homeserver);
     active->assumeIdentity(user_id, device_id, access);
   });
   job->start();
@@ -278,8 +355,11 @@ void MatrixChatPage::ResetForConnect() {
   }
 }
 
-auto MatrixChatPage::CreateConnection(std::uint64_t generation) -> Quotient::Connection* {
-  connection_ = new Quotient::Connection(this);
+auto MatrixChatPage::CreateConnection(std::uint64_t generation, const QUrl& homeserver)
+    -> Quotient::Connection* {
+  connection_ = homeserver.isValid() && !homeserver.host().isEmpty()
+                    ? new Quotient::Connection(homeserver, this)
+                    : new Quotient::Connection(this);
   auto* active = connection_;
   connect(active, &Quotient::Connection::connected, this, [this, generation, active]() {
     if (generation != connection_generation_ || active != connection_) {
@@ -349,7 +429,7 @@ void MatrixChatPage::Connect() {
   const std::uint64_t generation = ++connection_generation_;
   SetStatus(QStringLiteral("Connecting..."));
   ResetForConnect();
-  auto* active = CreateConnection(generation);
+  auto* active = CreateConnection(generation, homeserver);
   active->setHomeserver(homeserver)
       .then([this, generation, active, user, credential](const QList<Quotient::LoginFlow>&) {
         if (generation != connection_generation_ || active != connection_) {
@@ -376,7 +456,7 @@ void MatrixChatPage::ConnectWithSso() {
   const std::uint64_t generation = ++connection_generation_;
   SetStatus(QStringLiteral("Opening SSO sign-in in the system browser..."));
   ResetForConnect();
-  auto* active = CreateConnection(generation);
+  auto* active = CreateConnection(generation, homeserver);
   active->setHomeserver(homeserver);
   Quotient::SsoSession* session = active->prepareForSso(QStringLiteral("CppWiki"));
   if (!QDesktopServices::openUrl(session->ssoUrl())) {

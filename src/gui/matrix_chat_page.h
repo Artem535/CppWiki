@@ -4,6 +4,7 @@
 #include <QList>
 #include <QMetaObject>
 #include <QString>
+#include <QUrl>
 #include <QWidget>
 #include <cstdint>
 
@@ -49,9 +50,13 @@ class MatrixChatPage final : public QWidget {
   void ConnectWithSso();
   void RestoreSession();
   void ApplyBrokerToken(const backend::MatrixTokenResult& result);
+  void RevokeBrokerSession(const QString& session_id);
+  void DisconnectConnection();
+  void CleanupLocalAccount(const QString& user_id, const QString& device_id);
   [[nodiscard]] auto DeviceId() const -> QString;
   void ResetForConnect();
-  auto CreateConnection(std::uint64_t generation) -> Quotient::Connection*;
+  auto CreateConnection(std::uint64_t generation, const QUrl& homeserver = {})
+      -> Quotient::Connection*;
   void RefreshRooms();
   void OnRoomSelected();
   void RenderCurrentRoom();

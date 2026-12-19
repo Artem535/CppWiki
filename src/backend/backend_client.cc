@@ -277,18 +277,12 @@ void BackendClient::RequestMatrixToken(const QString& device_id, MatrixTokenCall
     }
 
     const auto result = EnvelopeResult(payload);
-    MatrixTokenResult token;
-    token.homeserver_url = result.value(QStringLiteral("homeserverUrl")).toString();
-    token.user_id = result.value(QStringLiteral("userId")).toString();
-    token.device_id = result.value(QStringLiteral("deviceId")).toString();
-    token.access_token = result.value(QStringLiteral("accessToken")).toString();
-    token.expires_at = result.value(QStringLiteral("expiresAt")).toString();
-    if (token.homeserver_url.isEmpty() || token.user_id.isEmpty() || token.device_id.isEmpty() ||
-        token.access_token.isEmpty()) {
+    const auto token = ParseMatrixTokenResult(result);
+    if (!token) {
       callback(false, {}, QStringLiteral("Backend returned an incomplete Matrix token response."));
       return;
     }
-    callback(true, token, QString());
+    callback(true, *token, QString());
   });
 }
 
