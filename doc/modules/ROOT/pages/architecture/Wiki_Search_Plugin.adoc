@@ -1,0 +1,146 @@
+= Wiki Full-Text Search Plugin
+
+:toc:
+:toclevels: 3
+
+*Status:* Implemented as the first Tier A `search-provider` plugin (S1) with a minimal generic
+search entry point in the desktop shell. Profiles and rich ranking are follow-ups.
+
+== Purpose
+
+Issue #247 is the first vertical slice of the Plugin API v0 programme. It proves discovery,
+manifest validation, `documents.read` scoping, synchronous host call-in, permission denial and a
+declarative result block using a real first-party capability: local wiki full-text search. The
+provider is `cppwiki.search.fts`; the shell treats all providers through the same
+`ISearchProvider`/`SearchProviderResult` contract and never branches on the provider id.
+
+The plugin has no network, credential or filesystem permission. Its manifest declares exactly:
+
+[source,json]
+----
+{
+  "id": "cppwiki.search.fts",
+  "kind": "search-provider",
+  "permissions": {
+    "documents": { "read": ["*"] },
+    "events": { "publish": ["search.hits.v1"] }
+  },
+  "contributes": [
+    { "slot": "search.results", "id": "results", "title": "Wiki", "surface": "declarative" }
+  ]
+}
+----
+
+== Search-provider contract
+
+`src/plugins/api/search.h` defines the pure-C++ contract:
+
+* `ISearchProvider::Search(query)` returns a `SearchResponse` with status `ok`, `no_data` or
+  `error`, ranked `SearchHit` values and an optional message.
+* Each hit carries provenance: `document_id`, `kind`, `title`, `workspace_id`, `snippet`,
+  `span_start`, `span_end` and `score`. The span is a UTF-8 byte range in the document's
+  `DocumentAccessEntry::text`: the title, a newline, then the kind's plain-text body.
+* `no_data` is explicit: it means nothing is searchable (for example an empty workspace or no
+  readable document kinds). An `ok` response with an empty hit list means the workspace was
+  searched and matched nothing. The shell shows these states differently.
+* The host calls providers synchronously on its executor through
+  `PluginHost::Search(query)`. A disabled or unregistered provider contributes no result block;
+  the shell still runs and reports that no providers are available.
+* A `search-provider` plugin that does not implement `ISearchProvider` fails at load time rather
+  than silently disappearing.
+
+`search.hits.v1` is published for each query with the query, provider id, status, message and
+hits (document id/kind/title/workspace/snippet/span/score). The provider also publishes its
+declarative `search.results` surface: a panel containing a table of title, kind, snippet, score
+and span, or an explicit no-data/no-matches/error text block. Surface strings are sanitized
+(`://` is escaped) so user content cannot create links.
+
+== Document access for search
+
+The host implements `IDocumentAccess` over the local repository
+(`src/storage/document_access.*`). In addition to the existing `Read`/`Write`/`List`, the facade
+now has `ListDocuments()` returning `DocumentAccessEntry` values with id, kind, title, workspace,
+content version, update time and extracted search text.
+
+`RepositoryDocumentAccess` performs that extraction through the document kind registry:
+
+* wiki page and task use the BlockNote plain-text walker (inline text, nested children in
+  document order);
+* notebook, Excalidraw, OpenAPI and project board use a recursive JSON string-value extractor;
+* meeting records use their dedicated transcript/summary plain-text extractor.
+
+`text` is the title followed by a newline and the extracted body. Trashed documents are omitted.
+`ScopedDocumentAccess` applies the plugin's `documents.read` kind filter to every entry, so a
+provider with `read: ["wikiPage"]` cannot see task documents even though the underlying host
+provider returns all live documents. Writes through the facade validate an existing document's
+snapshot with `DocumentValidator` and update its version; creating a new document through the
+current `Write(kind, id, body)` signature is not supported because metadata is carried separately.
+
+== Index maintenance
+
+`WikiFtsPlugin` builds an in-memory token index at start and reconciles it against
+`DocumentAccess::ListDocuments()` on every query. An entry is reindexed when its content version,
+update time, text, title, kind or workspace changes, and entries absent from the catalogue are
+removed. This makes creates, edits, renames and deletes visible without a restart through the
+same public facade; no repository, network or filesystem access is used. The index is not
+persisted, so a restart rebuilds it from the workspace.
+
+Tokenisation uses Unicode letters/numbers, Unicode C normalization, case folding, and a
+lowercase token list. A query matches when every query token occurs in a document. Ranking is
+deterministic: term frequency plus a small bonus for a compact token window containing all terms,
+then title and document id. At most 50 hits are returned. The span/snippet come from the shortest
+token window containing all query terms.
+
+== Shell entry point
+
+The desktop `Document tools` toolbar has a `Search...` action (object name
+`unifiedSearchAction`). It opens `UnifiedSearchDialog`, which contains one query box, a Search
+button and a result tree with columns Title, Kind, Provider, Score, Span and Snippet. The dialog
+calls the host's aggregate `Search` function and renders every provider block generically:
+
+* no registered/started providers — "No search providers are available.";
+* provider `no_data` or `error` — an explicit row with the provider's message;
+* `ok` with no hits — "No matches.";
+* hits — one row per hit with its provenance columns and a tooltip containing document id and
+  workspace.
+
+The remaining UI follow-up is opening the document when a result is Activated; the entry point
+currently lists results and provenance.
+
+== Build and tests
+
+Targets:
+
+* `cppwiki_plugin_search_fts` — the provider plugin;
+* `cppwiki_document_access` — the repository-backed host facade;
+* `cppwiki_document` — kind plain-text extractors used by the facade.
+
+`cppwiki_search_fts_plugin_tests` covers:
+
+* the production manifest's exact access (documents read, hits publish; no write, attachments,
+  filesystem, models, network or credentials);
+* `RepositoryDocumentAccess` read/list/catalogue and validated write behaviour;
+* unique-phrase search with document id/kind/title/workspace, non-empty byte span, snippet and
+  `search.hits.v1` event;
+* declarative surface validation and `QtSurfaceRenderer` rendering of a hit table;
+* the shell dialog listing the real provider's hit with its provider identity;
+* create/update/rename/delete index maintenance without restart, explicit empty-workspace no-data,
+  create-after-start reconciliation, JSON-kind extraction, Unicode/Cyrillic search, title
+  indexing and term-frequency ranking;
+* reduced `documents.read` scopes hiding the other kind in both directions;
+* rejection of a `search-provider` plugin without `ISearchProvider`, and a disabled-provider host
+  plus shell dialog still working.
+
+The repository's existing plugin host and document-kind test suites continue to run unchanged.
+
+== Follow-ups
+
+* Profiles (#253) are not implemented yet; disabling the provider is currently achieved by not
+  registering it. The shell path is covered with an empty provider list.
+* Ranking is a deterministic local baseline, not BM25/stemming or a persistent Couchbase FTS
+  index; RAG (#251) will arrive as another provider behind the same interface.
+* The search dialog does not yet open the selected document or send host commands; that is a
+  shell integration follow-up.
+* Search currently covers every live document exposed by `DocumentAccess`; an active-workspace
+  filter is a follow-up (hits still carry `workspace_id`).
+* `DocumentAccess::Write` handles validating updates to existing documents only.

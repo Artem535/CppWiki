@@ -15,6 +15,20 @@ namespace cppwiki::plugins {
 struct SurfaceNode;
 struct SurfaceEvent;
 
+// A document as seen through DocumentAccess. `text` is the host-extracted searchable text:
+// the title, a newline, then the kind's plain-text body (extracted via the document kind's
+// descriptor). `content_version` and `updated_at` let an indexing plugin detect changes without
+// touching the repository itself.
+struct DocumentAccessEntry {
+  std::string id;
+  std::string kind;
+  std::string title;
+  std::string workspace_id;
+  std::int64_t content_version = 0;
+  std::string updated_at;
+  std::string text;
+};
+
 using EventHandler = std::function<void(std::string_view payload_json)>;
 
 // Scoped document access. Every call names the document kind so the host can enforce the
@@ -25,6 +39,13 @@ class IDocumentAccess {
   virtual auto Read(std::string_view kind, std::string_view id) -> std::optional<std::string> = 0;
   virtual auto Write(std::string_view kind, std::string_view id, std::string_view body) -> bool = 0;
   virtual auto List(std::string_view kind) -> std::vector<std::string> = 0;
+  // Search-oriented catalogue: every live document the provider can expose, with metadata and
+  // host-extracted text. Permissions are applied by the host facade, so a provider can return
+  // all kinds here and the scoped view still hides unauthorized ones. Providers that only know
+  // about Read/Write/List may leave this empty; such a provider cannot back a search plugin.
+  [[nodiscard]] virtual auto ListDocuments() -> std::vector<DocumentAccessEntry> {
+    return {};
+  }
 };
 
 class IEventBus {

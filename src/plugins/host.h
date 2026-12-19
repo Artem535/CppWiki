@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "plugins/api/plugin.h"
+#include "plugins/api/search.h"
 #include "plugins/api/services.h"
 #include "plugins/display_registry.h"
 #include "plugins/event_bus.h"
@@ -67,6 +68,11 @@ class PluginHost final {
   [[nodiscard]] auto State(std::string_view id) const -> PluginState;
   [[nodiscard]] auto Error(std::string_view id) const -> std::string;
   [[nodiscard]] auto Snapshots() const -> std::vector<PluginSnapshot>;
+
+  // Synchronous host call-in for every started search-provider plugin. The provider is invoked
+  // on the platform executor; the result keeps provider identity and the provider's explicit
+  // ok/no-data/error status. Plugins that are disabled or not registered contribute nothing.
+  [[nodiscard]] auto Search(std::string_view query) -> std::vector<SearchProviderResult>;
 
   [[nodiscard]] auto Ui() -> UiRegistry&;
   [[nodiscard]] auto Bus() -> EventBus&;

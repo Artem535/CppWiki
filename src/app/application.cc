@@ -30,8 +30,10 @@
 #include "plugins/host.h"
 #include "plugins/live_prompter/live_prompter_plugin.h"
 #include "plugins/meeting_summary/meeting_summary_plugin.h"
+#include "plugins/search_fts/wiki_fts_plugin.h"
 #include "prompter/cloud_engine.h"
 #include "prompter/generation_runner.h"
+#include "storage/document_access.h"
 #include "storage/repository_factory.h"
 #if defined(CPPWIKI_ENABLE_CALL_SERVICE)
 #include "call/call_service_runtime.h"
@@ -167,8 +169,11 @@ Application::Application(int& argc, char** argv) : qt_application_(argc, argv) {
   backend_client_ = std::make_unique<backend::BackendClient>(&qt_application_);
   document_sync_service_ = std::make_unique<sync::DocumentSyncService>(&qt_application_);
   plugin_executor_ = std::make_unique<plugins::ThreadExecutor>();
+  document_access_ = std::make_unique<storage::RepositoryDocumentAccess>();
+  plugins::PlatformServices platform_services;
+  platform_services.documents = document_access_.get();
   plugin_host_ =
-      std::make_unique<plugins::PluginHost>(*plugin_executor_, plugins::PlatformServices{});
+      std::make_unique<plugins::PluginHost>(*plugin_executor_, std::move(platform_services));
 #if defined(CPPWIKI_ENABLE_CALL_SERVICE)
   call::CallServiceRuntimeOptions call_service_options;
   call_service_options.app_dir =
@@ -179,6 +184,10 @@ Application::Application(int& argc, char** argv) : qt_application_(argc, argv) {
     spdlog::error("Could not register the call service plugin: {}", call_service_error);
   }
 #endif
+  const auto search_error = plugins::RegisterWikiFtsPlugin(*plugin_host_);
+  if (!search_error.empty()) {
+    spdlog::error("Could not register the wiki search plugin: {}", search_error);
+  }
   prompter_key_cache_ = std::make_shared<PrompterKeyCache>();
   prompter_key_store_ = std::make_unique<auth::AiApiKeyStore>(
       ToQString(constants::kApplicationName), &qt_application_);
@@ -266,6 +275,9 @@ void Application::ReloadContext() {
 
   // Create document repository using factory (CBLite if available, otherwise file-based)
   auto repository = storage::RepositoryFactory::Create(*settings_);
+  if (document_access_) {
+    document_access_->SetRepository(repository);
+  }
   if (!meeting_recorder_) {
     meeting_recorder_ = std::make_shared<meeting::MeetingRecorder>(repository, "cppwiki-desktop");
     if (plugin_host_ != nullptr && !meeting_recorder_->Attach(plugin_host_->Bus())) {

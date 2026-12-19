@@ -89,6 +89,7 @@ class MainWindow final : public QMainWindow {
   // QSS, and header_row simply relies on QWidget's default (transparent) painting.
   void ApplyStylesheetToSafeDescendants(AccentColor accent_color);
   void ShowSettingsDialog();
+  void OpenUnifiedSearch();
   void UpdateBackendStatus();
   void UpdateSyncStatus();
   void ShowSyncDetailsDialog();
@@ -147,6 +148,7 @@ class MainWindow final : public QMainWindow {
   // Issue #164: workspace-level backup/restore, always visible (no open document required).
   QAction* backup_workspace_action_ = nullptr;
   QAction* restore_workspace_action_ = nullptr;
+  QAction* search_action_ = nullptr;
   QString save_state_hint_;
   QString collaboration_hint_;
   QString auth_hint_;

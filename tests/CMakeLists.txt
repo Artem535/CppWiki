@@ -851,6 +851,9 @@ if(CPPWIKI_ENABLE_CBLITE_STORAGE)
     PRIVATE
       cppwiki_document
       cppwiki_meeting
+      cppwiki_document_access
+      cppwiki_plugin_search_fts
+      cppwiki_plugins
       CBLite::cblite
       Qt6::Core
       spdlog::spdlog
@@ -1443,3 +1446,31 @@ target_link_libraries(cppwiki_mattermost_tests
 )
 cppwiki_apply_common_options(cppwiki_mattermost_tests)
 add_test(NAME cppwiki_mattermost_tests COMMAND cppwiki_mattermost_tests)
+
+add_executable(cppwiki_search_fts_plugin_tests
+  plugins/search_fts_plugin_test.cc
+  ${CMAKE_SOURCE_DIR}/src/gui/unified_search_dialog.cc
+  ${CMAKE_SOURCE_DIR}/src/gui/unified_search_dialog.h
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.h
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.h
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.h
+  ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
+)
+target_include_directories(cppwiki_search_fts_plugin_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_search_fts_plugin_tests
+  PRIVATE
+    cppwiki_plugin_search_fts
+    cppwiki_document_access
+    cppwiki_document
+    cppwiki_plugins
+    cppwiki_plugins_ui
+    Qt6::Core
+    Qt6::Widgets
+    spdlog::spdlog
+    reflectcpp::reflectcpp
+)
+cppwiki_apply_common_options(cppwiki_search_fts_plugin_tests)
+add_test(NAME cppwiki_search_fts_plugin_tests COMMAND cppwiki_search_fts_plugin_tests)

@@ -230,6 +230,8 @@ void TestDefaultRegistryHoldsTheBuiltInKindsInOrder() {
   for (std::size_t index = 0; index < keys.size(); ++index) {
     Require(kinds[index]->key == keys[index],
             "the default registry should list the built-in kinds in their order");
+    Require(kinds[index]->plain_text != nullptr,
+            "every built-in kind should expose a plain-text extractor for search");
   }
 }
 

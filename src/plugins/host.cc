@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "plugins/api/search.h"
 #include "plugins/api/ui.h"
 
 namespace cppwiki::plugins {
@@ -63,6 +64,21 @@ class ScopedDocumentAccess final : public IDocumentAccess {
       return {};
     }
     return provider_->List(kind);
+  }
+
+  auto ListDocuments() -> std::vector<DocumentAccessEntry> override {
+    if (provider_ == nullptr || !permissions_.documents_read) {
+      return {};
+    }
+    auto entries = provider_->ListDocuments();
+    std::vector<DocumentAccessEntry> visible;
+    visible.reserve(entries.size());
+    for (auto& entry : entries) {
+      if (permissions_.CanReadKind(entry.kind)) {
+        visible.push_back(std::move(entry));
+      }
+    }
+    return visible;
   }
 
  private:
@@ -456,6 +472,11 @@ struct PluginHost::Impl {
         Fail(*entry, "native contributions require an IViewPlugin implementation");
         continue;
       }
+      if (entry->manifest.kind == PluginKind::kSearchProvider &&
+          dynamic_cast<ISearchProvider*>(entry->instance.get()) == nullptr) {
+        Fail(*entry, "search-provider plugins must implement ISearchProvider");
+        continue;
+      }
       std::function<QWidget*(IViewContext&)> native_factory;
       if (native_needed) {
         const auto plugin_id = entry->manifest.id;
@@ -516,6 +537,40 @@ struct PluginHost::Impl {
     }
   }
 
+  auto SearchOnThisThread(std::string_view query) -> std::vector<SearchProviderResult> {
+    std::vector<SearchProviderResult> results;
+    for (const auto& entry : entries) {
+      if (entry.state != PluginState::kStarted ||
+          entry.manifest.kind != PluginKind::kSearchProvider || entry.instance == nullptr) {
+        continue;
+      }
+      auto* provider = dynamic_cast<ISearchProvider*>(entry.instance.get());
+      if (provider == nullptr) {
+        continue;
+      }
+      SearchProviderResult result;
+      result.provider_id = entry.manifest.id;
+      result.provider_name = entry.manifest.name;
+      try {
+        result.response = provider->Search(query);
+      } catch (const std::exception& error) {
+        result.response = SearchResponse{
+            .status = SearchStatus::kError,
+            .hits = {},
+            .message = std::string("Search provider threw: ") + error.what(),
+        };
+      } catch (...) {
+        result.response = SearchResponse{
+            .status = SearchStatus::kError,
+            .hits = {},
+            .message = "Search provider threw an unknown exception.",
+        };
+      }
+      results.push_back(std::move(result));
+    }
+    return results;
+  }
+
   void StopOnThisThread() {
     for (auto it = start_order.rbegin(); it != start_order.rend(); ++it) {
       auto* entry = Find(*it);
@@ -551,6 +606,31 @@ PluginHost::PluginHost(IExecutor& executor, PlatformServices services)
     : impl_(std::make_unique<Impl>(executor, std::move(services))) {}
 
 PluginHost::~PluginHost() = default;
+
+auto PluginHost::Search(std::string_view query) -> std::vector<SearchProviderResult> {
+  struct CallState {
+    std::vector<SearchProviderResult> results;
+  };
+  auto state = std::make_shared<CallState>();
+  const auto ran = impl_->RunOnExecutor(
+      [impl = impl_.get(), state, query = std::string(query)]() {
+        state->results = impl->SearchOnThisThread(query);
+      },
+      std::chrono::seconds(10));
+  if (!ran) {
+    return {SearchProviderResult{
+        .provider_id = "host",
+        .provider_name = "Search host",
+        .response =
+            SearchResponse{
+                .status = SearchStatus::kError,
+                .hits = {},
+                .message = "Search did not complete before the host timeout.",
+            },
+    }};
+  }
+  return std::move(state->results);
+}
 
 auto PluginHost::Register(std::string_view manifest_json, PluginTier tier, PluginFactory factory)
     -> std::string {

@@ -4,6 +4,8 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     # widgets are supplied by plugins behind api/ui.h (forward-declared QWidget).
     add_library(cppwiki_plugins STATIC
             plugins/api/plugin.h
+            plugins/api/search.cc
+            plugins/api/search.h
             plugins/api/services.h
             plugins/api/ui.h
             plugins/event_bus.cc
@@ -81,6 +83,8 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
             document/document_kind_editor.h
             document/document_kind_registry.cc
             document/document_kind_registry.h
+            document/document_plain_text.cc
+            document/document_plain_text.h
             document/document_validator.cc
             document/document_validator.h
             document/meeting_document_schema.cc
@@ -100,6 +104,28 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     )
 
     cppwiki_apply_common_options(cppwiki_document)
+endif ()
+
+# Host-side DocumentAccess facade backed by the local repository. It lets plugins enumerate live
+# documents with metadata/plain text for search without receiving repository access.
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_library(cppwiki_document_access STATIC
+            storage/document_access.cc
+            storage/document_access.h
+    )
+
+    target_include_directories(cppwiki_document_access
+            PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
+    target_link_libraries(cppwiki_document_access
+            PUBLIC
+            cppwiki_document
+            cppwiki_plugins
+    )
+
+    cppwiki_apply_common_options(cppwiki_document_access)
 endif ()
 
 if (CPPWIKI_BUILD_DESKTOP_APP)
@@ -172,6 +198,8 @@ qt_add_executable(cppwiki_app
         gui/document_kind_editors.h
         gui/meeting/meeting_record_editor.cc
         gui/meeting/meeting_record_editor.h
+        gui/unified_search_dialog.cc
+        gui/unified_search_dialog.h
         gui/document_tree_item_delegate.cc
         gui/document_tree_item_delegate.h
         gui/document_tree_model.cc
@@ -254,6 +282,7 @@ target_link_libraries(cppwiki_app
         textfoundry_core
         cppwiki_plugins
         cppwiki_document
+        cppwiki_document_access
 )
 
 if (CPPWIKI_ENABLE_MATRIX)
@@ -751,6 +780,17 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
                 PRIVATE
                 cppwiki_plugin_meeting_summary
                 cppwiki_plugin_live_prompter
+        )
+    endif ()
+endif ()
+
+# Wiki full-text search provider (issue #247, S1).
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(plugins/search_fts)
+    if (CPPWIKI_BUILD_DESKTOP_APP)
+        target_link_libraries(cppwiki_app
+                PRIVATE
+                cppwiki_plugin_search_fts
         )
     endif ()
 endif ()
