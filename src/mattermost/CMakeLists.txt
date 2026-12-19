@@ -20,3 +20,26 @@ target_link_libraries(cppwiki_mattermost
 )
 
 cppwiki_apply_common_options(cppwiki_mattermost)
+
+add_executable(cppwiki_chat_harness
+        harness/main.cc
+)
+
+target_include_directories(cppwiki_chat_harness
+        PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+)
+
+target_link_libraries(cppwiki_chat_harness
+        PRIVATE
+        cppwiki_mattermost
+        Qt6::Core
+        Qt6::Network
+        Qt6::WebSockets
+)
+
+set_target_properties(cppwiki_chat_harness PROPERTIES
+        OUTPUT_NAME "cppwiki-chat"
+)
+
+cppwiki_apply_common_options(cppwiki_chat_harness)
