@@ -203,12 +203,11 @@ jobs:
       - name: Remove unused Qt SQL driver plugins
         run: |
           # linuxdeploy-plugin-qt scans every plugin in the Qt kit. The MySQL/PostgreSQL/
-          # ODBC/Mimer drivers pull in optional client libraries that are not part of the
-          # release image; CppWiki only uses the SQLite driver, so drop the rest before
-          # linuxdeploy tries to resolve their dependencies.
-          for plugin in libqsqlmysql.so libqsqlpsql.so libqsqlodbc.so libqsqlmimer.so; do
-            rm -f "${QT_ROOT_DIR}/plugins/sqldrivers/${plugin}"
-          done
+          # ODBC/Oracle/InterBase/Mimer drivers pull in optional client libraries that are
+          # not part of the release image; CppWiki only uses the SQLite driver, so drop the
+          # rest before linuxdeploy tries to resolve their dependencies.
+          find "${QT_ROOT_DIR}/plugins/sqldrivers" -name 'libqsql*.so' \
+            ! -name 'libqsqlite.so' -delete
 
       - name: Build AppImage
         env:
