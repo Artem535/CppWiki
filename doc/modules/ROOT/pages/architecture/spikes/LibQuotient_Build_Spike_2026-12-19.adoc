@@ -191,8 +191,11 @@ base Qt modules (including Sql, Test and Qml). The apt step includes `libsecret-
 `libsqlite3-dev`, `libssl-dev` and the WebEngine runtime libraries.
 
 The dependency prefix is cached keyed by the script contents and Qt version, so the Rust
-crypto build is paid only on a cold cache. Default builds remain unchanged; enabling Matrix
-in release packages and by default is still a follow-up.
+crypto build is paid only on a cold cache. The Linux `package-release.yml` job applies the
+same bootstrap script, configures the release preset with `CPPWIKI_ENABLE_MATRIX=ON`, verifies
+that the release binary and the AppDir contain `libQuotientQt6`, and smoke-starts the packaged
+AppImage offscreen. Default developer builds and Windows/macOS packages still use Mattermost
+for now, so enabling Matrix by default is still a follow-up.
 
 The clean build also exposed a TextFoundryEngine v0.2.1 link issue unrelated to Matrix:
 `textfoundry_core`'s `engine.cc.o` references `Engine::FullInit()`, whose definition lives in
