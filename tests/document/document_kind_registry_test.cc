@@ -200,6 +200,10 @@ void TestBuiltInKeysAreUnchanged() {
       {document::DocumentKind::kTask, "task"},
       {document::DocumentKind::kMeeting, "meeting"},
       {document::DocumentKind::kMarkdownPage, "markdownPage"},
+      {document::DocumentKind::kCalendarEvent, "calendarEvent"},
+      {document::DocumentKind::kClientProfile, "clientProfile"},
+      {document::DocumentKind::kColleagueProfile, "colleagueProfile"},
+      {document::DocumentKind::kColleagueGroup, "colleagueGroup"},
   };
   for (const auto& [kind, key] : expected) {
     Require(kind.key() == key, "a built-in constant should carry its persisted key");
@@ -223,9 +227,11 @@ void TestBuiltInKeysAreUnchanged() {
 
 void TestDefaultRegistryHoldsTheBuiltInKindsInOrder() {
   const auto kinds = document::DocumentKindRegistry::Default().All();
-  const auto keys = std::vector<std::string_view>{
-      "wikiPage", "jupyterNotebook", "excalidrawCanvas", "openApiSpec", "projectBoard",
-      "task",     "meeting",         "markdownPage"};
+  const auto keys =
+      std::vector<std::string_view>{"wikiPage",      "jupyterNotebook",  "excalidrawCanvas",
+                                    "openApiSpec",   "projectBoard",     "task",
+                                    "meeting",       "markdownPage",     "calendarEvent",
+                                    "clientProfile", "colleagueProfile", "colleagueGroup"};
   Require(kinds.size() == keys.size(),
           "the default registry should hold exactly the built-in kinds");
   for (std::size_t index = 0; index < keys.size(); ++index) {
@@ -305,6 +311,22 @@ void TestBuiltInDescriptorsDescribeTheKindsAsHandledBefore() {
   Require(markdown->property_catalog.size() == 6 &&
               markdown->property_catalog.front().name == "Source system",
           "an imported markdown page should declare its six provenance properties");
+
+  for (const auto& [kind, display_name] :
+       {std::pair{document::DocumentKind::kCalendarEvent, "Calendar event"},
+        {document::DocumentKind::kClientProfile, "Client"},
+        {document::DocumentKind::kColleagueProfile, "Colleague"},
+        {document::DocumentKind::kColleagueGroup, "Colleague group"}}) {
+    const auto* descriptor = registry.Find(kind);
+    Require(descriptor != nullptr && descriptor->display_name == display_name,
+            "each calendar domain kind should be registered with its display name");
+    Require(!descriptor->user_creatable, "calendar domain documents are created by the plugin");
+    Require(descriptor->validator != nullptr && descriptor->plain_text != nullptr,
+            "each calendar domain kind needs a validator and a plain-text extractor");
+    Require(descriptor->file_exchange.export_extension.empty() &&
+                descriptor->file_exchange.import_extensions.empty(),
+            "calendar domain kinds have no file form");
+  }
 }
 
 void TestBuiltInTemplatesAndValidatorsMatchTheirKinds() {
@@ -443,9 +465,20 @@ void TestAllListsKindsInRegistrationOrder() {
   document::RegisterBuiltInDocumentKinds(registry);
   const ScopedKind checklist(registry, MakeImportableDescriptor(kChecklistKey, 0));
 
-  const auto keys = std::vector<std::string_view>{
-      "recipe",       "wikiPage", "jupyterNotebook", "excalidrawCanvas", "openApiSpec",
-      "projectBoard", "task",     "meeting",         "markdownPage",     "checklist"};
+  const auto keys = std::vector<std::string_view>{"recipe",
+                                                  "wikiPage",
+                                                  "jupyterNotebook",
+                                                  "excalidrawCanvas",
+                                                  "openApiSpec",
+                                                  "projectBoard",
+                                                  "task",
+                                                  "meeting",
+                                                  "markdownPage",
+                                                  "calendarEvent",
+                                                  "clientProfile",
+                                                  "colleagueProfile",
+                                                  "colleagueGroup",
+                                                  "checklist"};
   const auto kinds = registry.All();
   Require(kinds.size() == keys.size(), "All() should list every registered kind");
   for (std::size_t index = 0; index < keys.size(); ++index) {
@@ -555,7 +588,7 @@ void TestRegisteringBuiltInKindsTwiceIsHarmless() {
   document::DocumentKindRegistry registry;
   document::RegisterBuiltInDocumentKinds(registry);
   document::RegisterBuiltInDocumentKinds(registry);
-  Require(registry.All().size() == 8,
+  Require(registry.All().size() == 12,
           "registering the built-in kinds twice should not duplicate them");
 }
 

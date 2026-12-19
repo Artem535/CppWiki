@@ -110,6 +110,8 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
             document/document_plain_text.h
             document/document_validator.cc
             document/document_validator.h
+            document/calendar_entities_schema.cc
+            document/calendar_entities_schema.h
             document/markdown_page_schema.cc
             document/markdown_page_schema.h
             document/meeting_document_schema.cc
@@ -163,6 +165,8 @@ qt_add_executable(cppwiki_app
         app/app_context.h
         app/application.cc
         app/application.h
+        app/plugin_view_context.cc
+        app/plugin_view_context.h
         app/editor_fallback.cc
         app/editor_fallback.h
         app/editor_fallback.html
@@ -325,6 +329,7 @@ qt_add_resources(cppwiki_app cppwiki_icon_resources
         gui/assets/icons/rail-documents.svg
         gui/assets/icons/rail-ai-chat.svg
         gui/assets/icons/rail-code.svg
+        gui/assets/icons/rail-calendar.svg
         gui/assets/icons/document-wiki-page.svg
         gui/assets/icons/document-jupyter-notebook.svg
         gui/assets/icons/document-excalidraw-canvas.svg
@@ -780,6 +785,11 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     endif ()
 endif ()
 
+# Calendar domain core (issue #283).
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(calendar)
+endif ()
+
 # Wiki full-text search provider (issue #247, S1).
 if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     add_subdirectory(plugins/search_fts)
@@ -798,6 +808,17 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
         target_link_libraries(cppwiki_app
                 PRIVATE
                 cppwiki_plugin_outline_connector
+        )
+    endif ()
+endif ()
+
+# Local calendar view plugin (issue #283).
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(plugins/calendar)
+    if (CPPWIKI_BUILD_DESKTOP_APP)
+        target_link_libraries(cppwiki_app
+                PRIVATE
+                cppwiki_plugin_calendar
         )
     endif ()
 endif ()

@@ -8,6 +8,7 @@
 
 #include "core/qt_string.h"
 #include "document/block_note_snapshot.h"
+#include "document/calendar_entities_schema.h"
 #include "document/document_kind_registry.h"
 #include "document/document_plain_text.h"
 #include "document/markdown_page_schema.h"
@@ -362,6 +363,72 @@ auto MakeMarkdownPageDescriptor() -> DocumentKindDescriptor {
   };
 }
 
+// Calendar domain (issue #283). The event/contact documents are created by the calendar plugin
+// and its native view; they are never offered in the New document menu.
+auto MakeCalendarEventDescriptor() -> DocumentKindDescriptor {
+  return DocumentKindDescriptor{
+      .key = std::string(kCalendarEventKey),
+      .display_name = "Calendar event",
+      .user_creatable = false,
+      .validator = &ValidateCalendarEventSnapshotJson,
+      .payload = DocumentKindPayload::kRawJson,
+      .make_empty_snapshot = &MakeEmptyCalendarEventSnapshot,
+      .file_exchange = DocumentKindFileExchange{},
+      .icon_resource_path = ":/cppwiki/icons/rail-calendar.svg",
+      .property_catalog = {},
+      .editor_factory = nullptr,
+      .plain_text = &CalendarEventPlainTextFromSnapshot,
+  };
+}
+
+auto MakeClientProfileDescriptor() -> DocumentKindDescriptor {
+  return DocumentKindDescriptor{
+      .key = std::string(kClientProfileKey),
+      .display_name = "Client",
+      .user_creatable = false,
+      .validator = &ValidateClientProfileSnapshotJson,
+      .payload = DocumentKindPayload::kRawJson,
+      .make_empty_snapshot = &MakeEmptyClientProfileSnapshot,
+      .file_exchange = DocumentKindFileExchange{},
+      .icon_resource_path = "",
+      .property_catalog = {},
+      .editor_factory = nullptr,
+      .plain_text = &ClientProfilePlainTextFromSnapshot,
+  };
+}
+
+auto MakeColleagueProfileDescriptor() -> DocumentKindDescriptor {
+  return DocumentKindDescriptor{
+      .key = std::string(kColleagueProfileKey),
+      .display_name = "Colleague",
+      .user_creatable = false,
+      .validator = &ValidateColleagueProfileSnapshotJson,
+      .payload = DocumentKindPayload::kRawJson,
+      .make_empty_snapshot = &MakeEmptyColleagueProfileSnapshot,
+      .file_exchange = DocumentKindFileExchange{},
+      .icon_resource_path = "",
+      .property_catalog = {},
+      .editor_factory = nullptr,
+      .plain_text = &ColleagueProfilePlainTextFromSnapshot,
+  };
+}
+
+auto MakeColleagueGroupDescriptor() -> DocumentKindDescriptor {
+  return DocumentKindDescriptor{
+      .key = std::string(kColleagueGroupKey),
+      .display_name = "Colleague group",
+      .user_creatable = false,
+      .validator = &ValidateColleagueGroupSnapshotJson,
+      .payload = DocumentKindPayload::kRawJson,
+      .make_empty_snapshot = &MakeEmptyColleagueGroupSnapshot,
+      .file_exchange = DocumentKindFileExchange{},
+      .icon_resource_path = "",
+      .property_catalog = {},
+      .editor_factory = nullptr,
+      .plain_text = &ColleagueGroupPlainTextFromSnapshot,
+  };
+}
+
 }  // namespace
 
 void RegisterBuiltInDocumentKinds(DocumentKindRegistry& registry) {
@@ -369,7 +436,9 @@ void RegisterBuiltInDocumentKinds(DocumentKindRegistry& registry) {
       MakeWikiPageDescriptor(),         MakeJupyterNotebookDescriptor(),
       MakeExcalidrawCanvasDescriptor(), MakeOpenApiSpecDescriptor(),
       MakeProjectBoardDescriptor(),     MakeTaskDescriptor(),
-      MakeMeetingDescriptor(),          MakeMarkdownPageDescriptor()};
+      MakeMeetingDescriptor(),          MakeMarkdownPageDescriptor(),
+      MakeCalendarEventDescriptor(),    MakeClientProfileDescriptor(),
+      MakeColleagueProfileDescriptor(), MakeColleagueGroupDescriptor()};
   for (auto& descriptor : descriptors) {
     const auto key = descriptor.key;
     const auto error = registry.Register(std::move(descriptor));

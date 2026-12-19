@@ -1494,3 +1494,68 @@ target_link_libraries(cppwiki_outline_connector_plugin_tests
 )
 cppwiki_apply_common_options(cppwiki_outline_connector_plugin_tests)
 add_test(NAME cppwiki_outline_connector_plugin_tests COMMAND cppwiki_outline_connector_plugin_tests)
+
+add_executable(cppwiki_calendar_entities_schema_tests
+  document/calendar_entities_schema_test.cc
+)
+target_include_directories(cppwiki_calendar_entities_schema_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_calendar_entities_schema_tests PRIVATE cppwiki_document Qt6::Core)
+cppwiki_apply_common_options(cppwiki_calendar_entities_schema_tests)
+add_test(NAME cppwiki_calendar_entities_schema_tests COMMAND cppwiki_calendar_entities_schema_tests)
+
+add_executable(cppwiki_calendar_recurrence_tests
+  calendar/calendar_recurrence_test.cc
+)
+target_include_directories(cppwiki_calendar_recurrence_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_calendar_recurrence_tests PRIVATE cppwiki_calendar Qt6::Core)
+cppwiki_apply_common_options(cppwiki_calendar_recurrence_tests)
+add_test(NAME cppwiki_calendar_recurrence_tests COMMAND cppwiki_calendar_recurrence_tests)
+
+add_executable(cppwiki_calendar_service_tests
+  calendar/calendar_service_test.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.h
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.h
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.h
+  ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
+)
+target_include_directories(cppwiki_calendar_service_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_calendar_service_tests
+  PRIVATE
+    cppwiki_calendar
+    cppwiki_document_access
+    cppwiki_document
+    cppwiki_plugins
+    Qt6::Core
+    spdlog::spdlog
+    reflectcpp::reflectcpp
+)
+cppwiki_apply_common_options(cppwiki_calendar_service_tests)
+add_test(NAME cppwiki_calendar_service_tests COMMAND cppwiki_calendar_service_tests)
+
+add_executable(cppwiki_calendar_plugin_tests
+  calendar/calendar_plugin_test.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.h
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.h
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.h
+  ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
+)
+target_include_directories(cppwiki_calendar_plugin_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_calendar_plugin_tests
+  PRIVATE
+    cppwiki_plugin_calendar
+    cppwiki_calendar
+    cppwiki_document_access
+    cppwiki_document
+    cppwiki_plugins
+    Qt6::Widgets
+    spdlog::spdlog
+    reflectcpp::reflectcpp
+)
+cppwiki_apply_common_options(cppwiki_calendar_plugin_tests)
+add_test(NAME cppwiki_calendar_plugin_tests COMMAND cppwiki_calendar_plugin_tests)

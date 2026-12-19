@@ -37,6 +37,7 @@
 #include "auth/keychain_credentials.h"
 #include "core/constants.h"
 #include "core/qt_string.h"
+#include "plugins/calendar/calendar_plugin.h"
 #include "plugins/host.h"
 #include "plugins/outline_connector/outline_connector_plugin.h"
 
@@ -137,6 +138,7 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent,
   section_control_->addItem(QStringLiteral("Collaboration (demo)"));
   section_control_->addItem(QStringLiteral("AI"));
   section_control_->addItem(QStringLiteral("Outline"));
+  section_control_->addItem(QStringLiteral("Calendar"));
   root_layout->addWidget(section_control_);
 
   section_stack_ = new QStackedWidget(this);
@@ -484,6 +486,24 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent,
     outline_token_edit_->setText(QString::fromStdString(*existing_outline_token));
   }
 
+  // Calendar plugin workspace. The calendar view stores events/clients/colleagues/groups as
+  // normal documents in this workspace.
+  QFormLayout* calendar_form_layout = nullptr;
+  auto* calendar_page = MakeSectionPage(section_stack_, &calendar_form_layout);
+  section_stack_->addWidget(calendar_page);
+  calendar_workspace_edit_ = new oclero::qlementine::LineEdit(calendar_page);
+  calendar_workspace_edit_->setObjectName(QStringLiteral("calendarWorkspaceEdit"));
+  calendar_workspace_edit_->setText(outline_settings
+                                        .value(ToQString(plugins::kCalendarWorkspaceSettingsKey),
+                                               ToQString(plugins::kCalendarWorkspaceDefault))
+                                        .toString());
+  calendar_form_layout->addRow(QStringLiteral("Local workspace"), calendar_workspace_edit_);
+  auto* calendar_hint = new QLabel(
+      QStringLiteral("Calendar events and clients are stored as documents in this workspace."),
+      calendar_page);
+  calendar_hint->setWordWrap(true);
+  calendar_form_layout->addRow(QString(), calendar_hint);
+
   section_control_->setCurrentIndex(0);
   section_stack_->setCurrentIndex(0);
 
@@ -568,6 +588,12 @@ void SettingsDialog::AcceptAndSave() {
     outline_settings.setValue(ToQString(plugins::kOutlineWorkspaceSettingsKey), workspace);
     outline_settings.setValue(ToQString(plugins::kOutlineCollectionsSettingsKey),
                               outline_collections_edit_->text().trimmed());
+    auto calendar_workspace = calendar_workspace_edit_->text().trimmed();
+    if (calendar_workspace.isEmpty()) {
+      calendar_workspace = ToQString(plugins::kCalendarWorkspaceDefault);
+    }
+    outline_settings.setValue(ToQString(plugins::kCalendarWorkspaceSettingsKey),
+                              calendar_workspace);
     outline_settings.sync();
   }
   if (outline_credentials_) {
