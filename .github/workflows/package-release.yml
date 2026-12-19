@@ -45,7 +45,9 @@ env:
   # the app itself never uses serial ports.
   # qtwebsockets: CppWiki's Mattermost transport links Qt6WebSockets, and aqt does not include
   # qtwebsockets in the base desktop kit.
-  CPPWIKI_QT_MODULES: "qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport qtwebsockets"
+  # qtmultimedia: the release build enables the call service and transcription by default, which
+  # requires Qt6Multimedia for microphone capture.
+  CPPWIKI_QT_MODULES: "qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport qtwebsockets qtmultimedia"
 
 jobs:
   package-linux:
