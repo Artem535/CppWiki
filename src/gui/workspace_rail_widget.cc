@@ -68,19 +68,27 @@ WorkspaceRailWidget::WorkspaceRailWidget(QWidget* parent) : QWidget(parent) {
   code_action_->setToolTip(QStringLiteral("Code"));
   action_group_->addAction(code_action_);
 
+  calendar_action_ = new QAction(QIcon(QStringLiteral(":/cppwiki/icons/rail-calendar.svg")),
+                                 QStringLiteral("Calendar"), this);
+  calendar_action_->setCheckable(true);
+  calendar_action_->setToolTip(QStringLiteral("Calendar"));
+  action_group_->addAction(calendar_action_);
+
   documents_button_ = MakeRailButton(documents_action_, this);
   ai_chat_button_ = MakeRailButton(ai_chat_action_, this);
   code_button_ = MakeRailButton(code_action_, this);
+  calendar_button_ = MakeRailButton(calendar_action_, this);
 
   layout->addWidget(documents_button_);
   layout->addWidget(ai_chat_button_);
   layout->addWidget(code_button_);
+  layout->addWidget(calendar_button_);
   layout->addStretch(1);
 
-  connect(documents_action_, &QAction::triggered, this,
-          [this]() { SelectMode(Mode::kDocuments); });
+  connect(documents_action_, &QAction::triggered, this, [this]() { SelectMode(Mode::kDocuments); });
   connect(ai_chat_action_, &QAction::triggered, this, [this]() { SelectMode(Mode::kAiChat); });
   connect(code_action_, &QAction::triggered, this, [this]() { SelectMode(Mode::kCode); });
+  connect(calendar_action_, &QAction::triggered, this, [this]() { SelectMode(Mode::kCalendar); });
 }
 
 void WorkspaceRailWidget::SetCurrentMode(Mode mode) {
@@ -94,6 +102,9 @@ void WorkspaceRailWidget::SetCurrentMode(Mode mode) {
       break;
     case Mode::kCode:
       code_action_->setChecked(true);
+      break;
+    case Mode::kCalendar:
+      calendar_action_->setChecked(true);
       break;
   }
 }

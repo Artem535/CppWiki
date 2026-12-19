@@ -8,7 +8,7 @@
 
 namespace cppwiki::document {
 
-// Stable keys of the eight built-in document kinds. These are the strings persisted in records and
+// Stable keys of the twelve built-in document kinds. These are the strings persisted in records and
 // sent across the editor bridge, so they must never change. Kinds registered at runtime (ADR-021)
 // pick their own keys under the same rule.
 inline constexpr std::string_view kWikiPageKey = "wikiPage";
@@ -19,6 +19,10 @@ inline constexpr std::string_view kProjectBoardKey = "projectBoard";
 inline constexpr std::string_view kTaskKey = "task";
 inline constexpr std::string_view kMeetingKey = "meeting";
 inline constexpr std::string_view kMarkdownPageKey = "markdownPage";
+inline constexpr std::string_view kCalendarEventKey = "calendarEvent";
+inline constexpr std::string_view kClientProfileKey = "clientProfile";
+inline constexpr std::string_view kColleagueProfileKey = "colleagueProfile";
+inline constexpr std::string_view kColleagueGroupKey = "colleagueGroup";
 
 // The content-schema/renderer discriminator for a Document (ADR-017, ADR-021). All kinds share the
 // same sync/lock/conflict machinery (ADR-010/ADR-013) unchanged; what differs is the content shape
@@ -62,6 +66,12 @@ class DocumentKind {
   // Read-only imported Markdown page (issue #252): Outline/other connector pages, with source
   // provenance in the snapshot. Created by connectors, never from the New document menu.
   static const DocumentKind kMarkdownPage;
+  // Calendar domain (issue #283): local events and contact entities managed by the calendar
+  // plugin. Created by the plugin, never from the New document menu.
+  static const DocumentKind kCalendarEvent;
+  static const DocumentKind kClientProfile;
+  static const DocumentKind kColleagueProfile;
+  static const DocumentKind kColleagueGroup;
   // Task (Engineering Context Artifact Model Contract, #201): the unit of work handed to an
   // external coding agent. Its content is ordinary BlockNote JSON like kWikiPage — only the `kind`
   // differs, so it can be identified and related (ArtifactRelation) as its own artifact kind.
@@ -85,6 +95,10 @@ constexpr DocumentKind DocumentKind::kProjectBoard{kProjectBoardKey};
 constexpr DocumentKind DocumentKind::kTask{kTaskKey};
 constexpr DocumentKind DocumentKind::kMeeting{kMeetingKey};
 constexpr DocumentKind DocumentKind::kMarkdownPage{kMarkdownPageKey};
+constexpr DocumentKind DocumentKind::kCalendarEvent{kCalendarEventKey};
+constexpr DocumentKind DocumentKind::kClientProfile{kClientProfileKey};
+constexpr DocumentKind DocumentKind::kColleagueProfile{kColleagueProfileKey};
+constexpr DocumentKind DocumentKind::kColleagueGroup{kColleagueGroupKey};
 
 // Persistence key for a given kind. This is the value stored in records and sent across the editor
 // bridge, not a numeric id, so on-disk records stay stable no matter which kinds are registered

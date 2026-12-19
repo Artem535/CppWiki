@@ -21,11 +21,14 @@ class WorkspaceRailWidget final : public QWidget {
     kDocuments,
     kAiChat,
     kCode,
+    kCalendar,
   };
 
   explicit WorkspaceRailWidget(QWidget* parent = nullptr);
 
-  Mode CurrentMode() const { return current_mode_; }
+  Mode CurrentMode() const {
+    return current_mode_;
+  }
   void SetCurrentMode(Mode mode);
 
  signals:
@@ -38,9 +41,11 @@ class WorkspaceRailWidget final : public QWidget {
   QAction* documents_action_ = nullptr;
   QAction* ai_chat_action_ = nullptr;
   QAction* code_action_ = nullptr;
+  QAction* calendar_action_ = nullptr;
   QToolButton* documents_button_ = nullptr;
   QToolButton* ai_chat_button_ = nullptr;
   QToolButton* code_button_ = nullptr;
+  QToolButton* calendar_button_ = nullptr;
   Mode current_mode_ = Mode::kDocuments;
 };
 

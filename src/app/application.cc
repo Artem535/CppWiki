@@ -29,6 +29,8 @@
 #include "gui/document_kind_editors.h"
 #include "gui/page.h"
 #include "meeting/meeting_recorder.h"
+#include "plugins/calendar/calendar_document_viewer.h"
+#include "plugins/calendar/calendar_plugin.h"
 #include "plugins/executor.h"
 #include "plugins/host.h"
 #include "plugins/live_prompter/live_prompter_plugin.h"
@@ -225,6 +227,10 @@ Application::Application(int& argc, char** argv) : qt_application_(argc, argv) {
   if (!outline_error.empty()) {
     spdlog::error("Could not register the Outline connector plugin: {}", outline_error);
   }
+  const auto calendar_error = plugins::RegisterCalendarPlugin(*plugin_host_);
+  if (!calendar_error.empty()) {
+    spdlog::error("Could not register the calendar plugin: {}", calendar_error);
+  }
   prompter_key_cache_ = std::make_shared<PrompterKeyCache>();
   prompter_key_store_ = std::make_unique<auth::AiApiKeyStore>(
       ToQString(constants::kApplicationName), &qt_application_);
@@ -256,6 +262,7 @@ Application::Application(int& argc, char** argv) : qt_application_(argc, argv) {
   // document::DocumentKindRegistry::Default()); their native editors live with the widgets, so
   // they are attached here, before any document is opened.
   gui::RegisterBuiltInDocumentKindEditors();
+  plugins::calendar::RegisterCalendarDocumentEditors();
 
   ReloadContext();
 

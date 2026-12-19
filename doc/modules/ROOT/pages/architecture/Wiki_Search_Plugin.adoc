@@ -68,7 +68,10 @@ content version, update time and extracted search text.
   document order);
 * notebook, Excalidraw, OpenAPI and project board use a recursive JSON string-value extractor;
 * meeting records use their dedicated transcript/summary plain-text extractor;
-* imported Markdown pages (`markdownPage`, issue #252) return their Markdown body.
+* imported Markdown pages (`markdownPage`, issue #252) return their Markdown body;
+* calendar events return their description; client/colleague profiles return their notes and
+  contact fields; colleague groups return their name (`calendarEvent`, `clientProfile`,
+  `colleagueProfile`, `colleagueGroup`, issue #283).
 
 `text` is the title followed by a newline and the extracted body. Trashed documents are omitted.
 `ScopedDocumentAccess` applies the plugin's `documents.read` kind filter to every entry, so a

@@ -31,6 +31,7 @@
 #include "app/app_context.h"
 #include "app/application.h"
 #include "app/application_stylesheet.h"
+#include "app/plugin_view_context.h"
 #include "app/program_settings.h"
 #include "auth/auth_session_manager.h"
 #include "backend/backend_client.h"
@@ -47,6 +48,7 @@
 #include "gui/settings_dialog.h"
 #include "gui/unified_search_dialog.h"
 #include "gui/workspace_rail_widget.h"
+#include "plugins/calendar/calendar_plugin.h"
 #include "plugins/host.h"
 #include "sync/sync_service.h"
 
@@ -696,6 +698,17 @@ void MainWindow::BuildUi() {
                      "directory. See ADR-014/ADR-015."),
       mode_stack_);
   mode_stack_->addWidget(code_page_);
+  calendar_page_ = new QWidget(mode_stack_);
+  calendar_page_->setObjectName(QStringLiteral("calendarModePage"));
+  calendar_page_layout_ = new QVBoxLayout(calendar_page_);
+  calendar_page_layout_->setContentsMargins(0, 0, 0, 0);
+  auto* calendar_unavailable = new QLabel(
+      QStringLiteral("The Calendar plugin is not available in this profile."), calendar_page_);
+  calendar_unavailable->setObjectName(QStringLiteral("calendarUnavailableLabel"));
+  calendar_unavailable->setAlignment(Qt::AlignCenter);
+  calendar_unavailable->setWordWrap(true);
+  calendar_page_layout_->addWidget(calendar_unavailable, 1);
+  mode_stack_->addWidget(calendar_page_);
   mode_stack_->setCurrentWidget(shell_widget_);
   root_layout->addWidget(mode_stack_, 1);
 
@@ -758,7 +771,45 @@ void MainWindow::HandleModeSelected(gui::WorkspaceRailWidget::Mode mode) {
     case gui::WorkspaceRailWidget::Mode::kCode:
       mode_stack_->setCurrentWidget(code_page_);
       break;
+    case gui::WorkspaceRailWidget::Mode::kCalendar:
+      EnsureCalendarView();
+      mode_stack_->setCurrentWidget(calendar_page_);
+      break;
   }
+}
+
+void MainWindow::EnsureCalendarView() {
+  if (calendar_view_ != nullptr || calendar_page_layout_ == nullptr || context_ == nullptr ||
+      context_->plugin_host == nullptr) {
+    return;
+  }
+  auto& host = *context_->plugin_host;
+  const auto* contribution =
+      host.Ui().Find(plugins::kCalendarPluginId, plugins::kCalendarRailContributionId);
+  if (contribution == nullptr || contribution->contribution.slot != "rail.mode" ||
+      contribution->contribution.surface != plugins::SurfaceKind::kNative) {
+    return;
+  }
+  calendar_view_context_ = std::make_unique<app::PluginViewContext>(
+      std::string(plugins::kCalendarPluginId), std::string(plugins::kCalendarRailContributionId),
+      &host.Ui());
+  if (!host.Ui().Activate(plugins::kCalendarPluginId, plugins::kCalendarRailContributionId,
+                          *calendar_view_context_)) {
+    return;
+  }
+  const auto* active =
+      host.Ui().Find(plugins::kCalendarPluginId, plugins::kCalendarRailContributionId);
+  if (active == nullptr || active->view == nullptr) {
+    return;
+  }
+  calendar_view_ = active->view;
+  while (auto* item = calendar_page_layout_->takeAt(0)) {
+    if (auto* widget = item->widget()) {
+      widget->deleteLater();
+    }
+    delete item;
+  }
+  calendar_page_layout_->addWidget(calendar_view_);
 }
 
 void MainWindow::UpdateBackendStatus() {
