@@ -143,7 +143,43 @@ auto MatrixTokenService::FindMasUserId(const std::string& admin_token,
       }
     }
   }
-  throw std::runtime_error("No MAS user matches Authentik username '" + username + "'");
+  return {};
+}
+
+auto MatrixTokenService::CreateMasUser(const std::string& admin_token,
+                                       const std::string& username) const -> std::string {
+  userver::formats::json::ValueBuilder body;
+  body["username"] = username;
+  body["displayname"] = username;
+
+  const auto response = http_client_.CreateRequest()
+                            .post(config_.mas_url + "/api/admin/v1/users")
+                            .headers({{"Content-Type", "application/json"},
+                                      {"Accept", "application/json"},
+                                      {"Authorization", "Bearer " + admin_token}})
+                            .data(userver::formats::json::ToString(body.ExtractValue()))
+                            .timeout(kRequestTimeout)
+                            .SetDestinationMetricName("mas-admin-user-create")
+                            .perform();
+  const auto status_code = static_cast<int>(response->status_code());
+  if (status_code == 409) {
+    // Another request created the user between our lookup and this POST.
+    const auto existing_user_id = FindMasUserId(admin_token, username);
+    if (!existing_user_id.empty()) {
+      return existing_user_id;
+    }
+    throw std::runtime_error("MAS user already exists but could not be looked up");
+  }
+  if (!IsSuccessful(response)) {
+    throw std::runtime_error("MAS user creation returned HTTP " + std::to_string(status_code));
+  }
+
+  const auto json = userver::formats::json::FromString(response->body());
+  const auto id = json["data"]["id"].As<std::string>("");
+  if (id.empty()) {
+    throw std::runtime_error("MAS user creation response did not contain a user id");
+  }
+  return id;
 }
 
 auto MatrixTokenService::IssueToken(const std::string& username, const std::string& device_id) const
@@ -162,7 +198,10 @@ auto MatrixTokenService::IssueToken(const std::string& username, const std::stri
   }
 
   const auto admin_token = GetAdminAccessToken();
-  const auto mas_user_id = FindMasUserId(admin_token, username);
+  auto mas_user_id = FindMasUserId(admin_token, username);
+  if (mas_user_id.empty()) {
+    mas_user_id = CreateMasUser(admin_token, username);
+  }
 
   userver::formats::json::ValueBuilder body;
   body["actor_user_id"] = mas_user_id;
@@ -223,6 +262,9 @@ void MatrixTokenService::RevokeToken(const std::string& username,
 
   const auto admin_token = GetAdminAccessToken();
   const auto mas_user_id = FindMasUserId(admin_token, username);
+  if (mas_user_id.empty()) {
+    throw std::runtime_error("No MAS user matches Authentik username '" + username + "'");
+  }
 
   const auto session_url =
       config_.mas_url + "/api/admin/v1/personal-sessions/" + PercentEncode(session_id);

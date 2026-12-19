@@ -29,9 +29,10 @@ struct MatrixTokenResult final {
 
 // Server-side token broker for Matrix (issue #282 follow-up). After the desktop has authenticated
 // a user through Authentik, this service uses the MAS Admin API (client-credentials admin client)
-// to create a personal session acting as that MAS user and returns a Matrix access token. That
-// lets the CppWiki login be the only interactive login: the desktop does not need a separate
-// Matrix password or SSO round-trip. The MAS admin client credentials stay server-side.
+// to provision the MAS user (if needed) and create a personal session acting as that user, then
+// returns a Matrix access token. That lets the CppWiki login be the only interactive login: the
+// desktop does not need a separate Matrix password or SSO round-trip. The MAS admin client
+// credentials stay server-side.
 class MatrixTokenService final {
  public:
   MatrixTokenService(userver::clients::http::Client& http_client, MatrixTokenConfig config);
@@ -50,6 +51,8 @@ class MatrixTokenService final {
  private:
   [[nodiscard]] auto GetAdminAccessToken() const -> std::string;
   [[nodiscard]] auto FindMasUserId(const std::string& admin_token,
+                                   const std::string& username) const -> std::string;
+  [[nodiscard]] auto CreateMasUser(const std::string& admin_token,
                                    const std::string& username) const -> std::string;
 
   userver::clients::http::Client& http_client_;

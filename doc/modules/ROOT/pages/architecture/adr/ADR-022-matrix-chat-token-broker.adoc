@@ -42,7 +42,8 @@ requires the normal CppWiki Authentik bearer token and returns:
     "userId": "@alice:example.test",
     "deviceId": "cppwiki-<stable-id>",
     "accessToken": "...",
-    "expiresAt": "optional ISO-8601 timestamp"
+    "expiresAt": "optional ISO-8601 timestamp",
+    "sessionId": "MAS personal-session id"
   }
 }
 ----
@@ -52,7 +53,9 @@ The server:
 . takes the authenticated `JwtPrincipal.preferred_username`;
 . obtains a MAS Admin API access token with the client-credentials grant
   (`scope=urn:mas:admin`) using a statically configured, server-side MAS admin client;
-. looks up the MAS user whose username matches the Authentik `preferred_username`;
+. looks up the MAS user whose username matches the Authentik `preferred_username`; if the
+  user does not exist yet, provisions it through `POST /api/admin/v1/users` (username and
+  display name) so a CppWiki login does not require a separate MAS registration;
 . creates a personal session with the scope
   `urn:matrix:client:api:* urn:matrix:client:device:<deviceId>`, which also provisions the
   Matrix device, and returns the personal access token;
@@ -84,7 +87,9 @@ The first live stand is deployed on `psy`:
 
 * Synapse: `https://matrix.cppwiki.ru`, with `server_name: matrix.cppwiki.ru`.
 * MAS: `https://mas.cppwiki.ru`, with `public_base` and OIDC issuer set to that URL and an
-  Authentik upstream provider configured for the `mas` application.
+  Authentik upstream provider configured for the `mas` application. The provider uses
+  `claims_imports.localpart.on_conflict: set`, so a user provisioned by the broker is linked
+  to their Authentik identity on their first interactive login.
 * `cppwiki_server` broker configuration: `mas_url: https://mas.cppwiki.ru`,
   `homeserver_url: https://matrix.cppwiki.ru`, `server_name: matrix.cppwiki.ru`.
 * Caddy routes `/_matrix/client/*/{login,logout,refresh}` to MAS and the rest of the Matrix
@@ -92,7 +97,10 @@ The first live stand is deployed on `psy`:
 
 Live validation covered: a real Authentik JWT (`aud: cpp-wiki`, `preferred_username:
 matrix-test`) -> broker -> MAS Admin API personal session -> Synapse token -> room creation ->
-libQuotient `assumeIdentity()`/`/sync`/send -> broker revoke. Two operational details matter:
+libQuotient `assumeIdentity()`/`/sync`/send -> broker revoke. A second user, `matrix-auto`,
+did not exist in MAS and was provisioned by the broker on the first token request; the same
+user could subsequently log in through Authentik and was linked to the existing MAS account.
+Two operational details matter:
 
 * MAS returns `201 Created` for personal-session creation and may return `204 No Content` for
   revoke; the broker must accept the full 2xx range, not only `IsOk()` (HTTP 200).
