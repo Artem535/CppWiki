@@ -170,6 +170,10 @@ jobs:
 
       - name: Verify Matrix linked into release binary
         run: |
+          if ldd build/release/src/cppwiki | grep -q 'not found'; then
+            ldd build/release/src/cppwiki | grep 'not found'
+            exit 1
+          fi
           ldd build/release/src/cppwiki | grep -i 'libQuotient'
 
       - name: Install to AppDir
@@ -207,8 +211,13 @@ jobs:
             exit 1
           fi
           QUOTIENT_LIBDIR="$(dirname "${QUOTIENT_SO}")"
+          # The installed app keeps only $ORIGIN-based RPATH, so the build-tree RPATH that
+          # points at LiveKit/ONNX Runtime/sherpa-onnx is gone by the time linuxdeploy scans
+          # the AppDir. Feed linuxdeploy every directory the build-tree binary resolves, plus
+          # the AppDir's own co-located libraries.
+          BUILD_LIB_DIRS="$(ldd build/release/src/cppwiki | awk '$2 == "=>" {print $3}' | xargs -r -n1 dirname | sort -u | paste -sd: -)"
           export PATH="$QT_PREFIX/bin:$PATH"
-          export LD_LIBRARY_PATH="$QT_PREFIX/lib:${GITHUB_WORKSPACE}/build/release/AppDir/usr/bin:${QUOTIENT_LIBDIR}:${LD_LIBRARY_PATH:-}"
+          export LD_LIBRARY_PATH="$QT_PREFIX/lib:${GITHUB_WORKSPACE}/build/release/AppDir/usr/bin:${QUOTIENT_LIBDIR}:${BUILD_LIB_DIRS}:${LD_LIBRARY_PATH:-}"
           mkdir -p dist
           build/release/tools/linuxdeploy-x86_64.AppImage \
             --appdir build/release/AppDir \
