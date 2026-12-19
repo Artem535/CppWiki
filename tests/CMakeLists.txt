@@ -1415,3 +1415,19 @@ target_include_directories(cppwiki_prompter_generation_runner_tests PRIVATE ${CM
 target_link_libraries(cppwiki_prompter_generation_runner_tests PRIVATE cppwiki_prompter)
 cppwiki_apply_common_options(cppwiki_prompter_generation_runner_tests)
 add_test(NAME cppwiki_prompter_generation_runner_tests COMMAND cppwiki_prompter_generation_runner_tests)
+
+# Mattermost native client PoC (issue #278): REST v4 + WebSocket client against local stubs.
+add_executable(cppwiki_mattermost_tests
+  mattermost/mattermost_client_test.cc
+)
+target_include_directories(cppwiki_mattermost_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_mattermost_tests
+  PRIVATE
+    cppwiki_mattermost
+    Qt6::Core
+    Qt6::Network
+    Qt6::WebSockets
+    spdlog::spdlog
+)
+cppwiki_apply_common_options(cppwiki_mattermost_tests)
+add_test(NAME cppwiki_mattermost_tests COMMAND cppwiki_mattermost_tests)

@@ -697,6 +697,12 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     add_subdirectory(prompter)
 endif ()
 
+# Mattermost native client PoC (issue #278): REST v4 + WebSocket transport for the
+# Rocket.Chat-like chat direction. Not linked into the app yet; tests consume it.
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(mattermost)
+endif ()
+
 # Meeting document persistence (issue #249): call/transcript events -> a synced meeting document.
 if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     add_subdirectory(meeting)
