@@ -249,6 +249,8 @@ void TestBuiltInKindsKeepTheirMenuEntriesAndIcons() {
           "a task should not be offered in the New document menu");
   Require(FindButtonByText(menu, QStringLiteral("Meeting record")) == nullptr,
           "a meeting record is created by calls, not offered in the New document menu");
+  Require(FindButtonByText(menu, QStringLiteral("Markdown page")) == nullptr,
+          "an imported markdown page is created by a connector, not offered in the menu");
 
   Require(gui::DocumentTreeModel::DocumentKindIconResourcePath(document::DocumentKind::kTask) ==
               QString::fromUtf8(kWikiPageIcon),

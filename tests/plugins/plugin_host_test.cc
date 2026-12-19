@@ -111,6 +111,15 @@ class FakeDocumentStore final : public IDocumentAccess {
     return true;
   }
 
+  auto Save(const DocumentWrite& document) -> bool override {
+    documents[{document.kind, document.id}] = document.body;
+    return true;
+  }
+
+  auto Trash(std::string_view kind, std::string_view id) -> bool override {
+    return documents.erase({std::string(kind), std::string(id)}) > 0;
+  }
+
   auto List(std::string_view kind) -> std::vector<std::string> override {
     std::vector<std::string> ids;
     for (const auto& [key, value] : documents) {
@@ -491,6 +500,10 @@ auto TestHostLifecycle() -> void {
   bool denied_subscribe = true;
   bool denied_read = true;
   bool write_allowed = false;
+  bool save_denied = true;
+  bool trash_denied = true;
+  bool save_allowed = false;
+  bool trash_allowed = false;
 
   constexpr std::string_view kManifest = R"json({
     "id": "org.example.service",
@@ -522,6 +535,17 @@ auto TestHostLifecycle() -> void {
     denied_subscribe = context.Events().Subscribe("search.hits.v1", [](std::string_view) {}) == 0;
     denied_read = !context.Documents().Read("task", "doc").has_value();
     write_allowed = context.Documents().Write("task", "doc", "body");
+    DocumentWrite write;
+    write.id = "doc";
+    write.kind = "wikiPage";
+    write.title = "Doc";
+    write.workspace_id = "default";
+    write.body = "body";
+    save_denied = !context.Documents().Save(write);
+    trash_denied = !context.Documents().Trash("wikiPage", "doc");
+    write.kind = "task";
+    save_allowed = context.Documents().Save(write);
+    trash_allowed = context.Documents().Trash("task", "doc");
     Require(context.Credentials().Acquire("outline-token").has_value(), "declared credential");
     Require(!context.Credentials().Acquire("github-token").has_value(), "other credential denied");
     Require(context.Storage().Root().filename() == "org.example.service", "plugin data root");
@@ -553,6 +577,10 @@ auto TestHostLifecycle() -> void {
   Require(denied_subscribe, "undeclared subscribe denied");
   Require(denied_read, "undeclared document kind denied");
   Require(write_allowed, "declared document write allowed");
+  Require(save_denied, "undeclared document save denied");
+  Require(trash_denied, "undeclared document trash denied");
+  Require(save_allowed, "declared document save allowed");
+  Require(trash_allowed, "declared document trash allowed");
   Require(!host.AuditTrail().empty(), "document write audited");
   Require(!audit.records.empty(), "audit sink receives records");
   Require(audit.records.front().plugin_id == "org.example.service", "audit plugin id");

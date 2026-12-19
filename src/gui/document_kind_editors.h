@@ -7,8 +7,8 @@ namespace cppwiki::gui {
 
 // Gives the built-in document kinds their native editors by attaching an editor factory to each
 // kind in `registry` that has one: the project board, rendered by ProjectBoardNativeWidget, and
-// the read-only MeetingRecordEditor. The built-in kinds must already be registered; those without
-// a native editor keep the web editor. Calling it again changes nothing.
+// the read-only MeetingRecordEditor and MarkdownPageViewer. The built-in kinds must already be
+// registered; those without a native editor keep the web editor. Calling it again changes nothing.
 void RegisterBuiltInDocumentKindEditors(
     document::DocumentKindRegistry& registry = document::DocumentKindRegistry::Default());
 

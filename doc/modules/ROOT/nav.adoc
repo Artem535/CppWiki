@@ -22,6 +22,7 @@
 ** xref:architecture/Meeting_Document_and_Transcript.adoc[Meeting document and transcript]
 ** xref:architecture/Meeting_Summary_and_Prompter.adoc[Meeting summary and live prompter]
 ** xref:architecture/Wiki_Search_Plugin.adoc[Wiki full-text search plugin]
+** xref:architecture/Outline_Connector.adoc[Outline connector (saleswiki)]
 ** ADRs
 *** xref:architecture/adr/ADR-001-editor-choice.adoc[ADR-001]
 *** xref:architecture/adr/ADR-002-document-model.adoc[ADR-002]

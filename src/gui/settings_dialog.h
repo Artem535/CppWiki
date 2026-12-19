@@ -21,7 +21,12 @@ class SegmentedControl;
 
 namespace cppwiki::auth {
 class AiApiKeyStore;
-}
+class KeychainCredentials;
+}  // namespace cppwiki::auth
+
+namespace cppwiki::plugins {
+class PluginHost;
+}  // namespace cppwiki::plugins
 
 namespace cppwiki::gui {
 
@@ -29,7 +34,8 @@ class SettingsDialog final : public QDialog {
   Q_OBJECT
 
  public:
-  explicit SettingsDialog(const ProgramSettings& settings, QWidget* parent = nullptr);
+  explicit SettingsDialog(const ProgramSettings& settings, QWidget* parent = nullptr,
+                          plugins::PluginHost* plugin_host = nullptr);
   ~SettingsDialog() override;
 
   [[nodiscard]] auto BuildProgramSettings() const -> ProgramSettings;
@@ -80,6 +86,13 @@ class SettingsDialog final : public QDialog {
   oclero::qlementine::LineEdit* ai_local_api_key_edit_ = nullptr;
   QLabel* ai_local_api_key_hint_ = nullptr;
   std::unique_ptr<auth::AiApiKeyStore> ai_api_key_store_;
+  oclero::qlementine::LineEdit* outline_base_url_edit_ = nullptr;
+  oclero::qlementine::LineEdit* outline_workspace_edit_ = nullptr;
+  oclero::qlementine::LineEdit* outline_collections_edit_ = nullptr;
+  oclero::qlementine::LineEdit* outline_token_edit_ = nullptr;
+  QLabel* outline_status_label_ = nullptr;
+  plugins::PluginHost* plugin_host_ = nullptr;
+  std::unique_ptr<auth::KeychainCredentials> outline_credentials_;
 };
 
 }  // namespace cppwiki::gui

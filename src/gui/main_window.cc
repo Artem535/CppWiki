@@ -419,7 +419,7 @@ void MainWindow::ShowSettingsDialog() {
   // MainWindow::ApplyStylesheetToSafeDescendants()'s comment) — only specific safe-descendant
   // widgets do, and this dialog isn't one of them — so parenting it here doesn't put it in a
   // styled ancestor chain.
-  gui::SettingsDialog dialog(context_->settings, this);
+  gui::SettingsDialog dialog(context_->settings, this, context_->plugin_host);
   dialog.setModal(true);
   if (!frameGeometry().isEmpty()) {
     const auto center = frameGeometry().center();

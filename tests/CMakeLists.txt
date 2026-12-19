@@ -1446,3 +1446,51 @@ target_link_libraries(cppwiki_search_fts_plugin_tests
 )
 cppwiki_apply_common_options(cppwiki_search_fts_plugin_tests)
 add_test(NAME cppwiki_search_fts_plugin_tests COMMAND cppwiki_search_fts_plugin_tests)
+
+add_executable(cppwiki_markdown_page_schema_tests
+  document/markdown_page_schema_test.cc
+)
+target_include_directories(cppwiki_markdown_page_schema_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_markdown_page_schema_tests PRIVATE cppwiki_document)
+cppwiki_apply_common_options(cppwiki_markdown_page_schema_tests)
+add_test(NAME cppwiki_markdown_page_schema_tests COMMAND cppwiki_markdown_page_schema_tests)
+
+add_executable(cppwiki_markdown_page_viewer_tests
+  gui/markdown_page_viewer_test.cc
+  ${CMAKE_SOURCE_DIR}/src/gui/markdown/markdown_page_viewer.cc
+  ${CMAKE_SOURCE_DIR}/src/gui/markdown/markdown_page_viewer.h
+)
+target_include_directories(cppwiki_markdown_page_viewer_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_markdown_page_viewer_tests
+  PRIVATE
+    cppwiki_document
+    Qt6::Core
+    Qt6::Widgets
+)
+cppwiki_apply_common_options(cppwiki_markdown_page_viewer_tests)
+add_test(NAME cppwiki_markdown_page_viewer_tests COMMAND cppwiki_markdown_page_viewer_tests)
+
+add_executable(cppwiki_outline_connector_plugin_tests
+  plugins/outline_connector_plugin_test.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.h
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.h
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.h
+  ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
+)
+target_include_directories(cppwiki_outline_connector_plugin_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_outline_connector_plugin_tests
+  PRIVATE
+    cppwiki_plugin_outline_connector
+    cppwiki_plugin_search_fts
+    cppwiki_document_access
+    cppwiki_document
+    cppwiki_plugins
+    Qt6::Core
+    spdlog::spdlog
+    reflectcpp::reflectcpp
+)
+cppwiki_apply_common_options(cppwiki_outline_connector_plugin_tests)
+add_test(NAME cppwiki_outline_connector_plugin_tests COMMAND cppwiki_outline_connector_plugin_tests)

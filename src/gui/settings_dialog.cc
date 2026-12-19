@@ -17,8 +17,10 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSettings>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStringList>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -32,8 +34,11 @@
 #include "app/accent_color.h"
 #include "app/application.h"
 #include "auth/ai_api_key_store.h"
+#include "auth/keychain_credentials.h"
 #include "core/constants.h"
 #include "core/qt_string.h"
+#include "plugins/host.h"
+#include "plugins/outline_connector/outline_connector_plugin.h"
 
 namespace cppwiki::gui {
 
@@ -85,8 +90,9 @@ auto MakeSectionPage(QWidget* parent, QFormLayout** out_form_layout) -> QWidget*
 
 }  // namespace
 
-SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent)
-    : QDialog(parent), current_settings_(settings) {
+SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent,
+                               plugins::PluginHost* plugin_host)
+    : QDialog(parent), current_settings_(settings), plugin_host_(plugin_host) {
   // Callers should avoid passing a QWidget parent whose subtree has its own style sheet applied
   // directly (via setStyleSheet()): Qt cascades a style sheet down the QObject parent/child tree
   // to every descendant, including dialogs that only pop up as their own top-level window
@@ -130,6 +136,7 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent)
   section_control_->addItem(QStringLiteral("Auth"));
   section_control_->addItem(QStringLiteral("Collaboration (demo)"));
   section_control_->addItem(QStringLiteral("AI"));
+  section_control_->addItem(QStringLiteral("Outline"));
   root_layout->addWidget(section_control_);
 
   section_stack_ = new QStackedWidget(this);
@@ -230,8 +237,9 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent)
 
   database_directory_edit_ =
       MakeReadOnlyPathLineEdit(current_settings_.DatabaseDirectory(), backend_page);
-  auto* open_folder_action = new QAction(QIcon(QStringLiteral(":/cppwiki/icons/action-folder-open.svg")),
-                                         QStringLiteral("Open database folder"), this);
+  auto* open_folder_action =
+      new QAction(QIcon(QStringLiteral(":/cppwiki/icons/action-folder-open.svg")),
+                  QStringLiteral("Open database folder"), this);
   auto* open_folder_button = new oclero::qlementine::ActionButton(backend_page);
   open_folder_button->setAction(open_folder_action);
   open_folder_button->setMinimumWidth(160);
@@ -397,6 +405,85 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent)
           [this](const QString& api_key) { ai_local_api_key_edit_->setText(api_key); });
   ai_api_key_store_->Load();
 
+  // Outline connector. Its URL/target workspace/collection allowlist are plugin settings in
+  // QSettings (read through the platform IPluginSettings facade); the service token is only
+  // ever read from and written to the OS keychain via the plugin Credentials facade.
+  QFormLayout* outline_form_layout = nullptr;
+  auto* outline_page = MakeSectionPage(section_stack_, &outline_form_layout);
+  section_stack_->addWidget(outline_page);
+  QSettings outline_settings;
+  outline_base_url_edit_ = new oclero::qlementine::LineEdit(outline_page);
+  outline_base_url_edit_->setText(outline_settings
+                                      .value(ToQString(plugins::kOutlineBaseUrlSettingsKey),
+                                             ToQString(plugins::kOutlineBaseUrlDefault))
+                                      .toString());
+  outline_form_layout->addRow(QStringLiteral("Outline URL"), outline_base_url_edit_);
+  outline_workspace_edit_ = new oclero::qlementine::LineEdit(outline_page);
+  outline_workspace_edit_->setText(outline_settings
+                                       .value(ToQString(plugins::kOutlineWorkspaceSettingsKey),
+                                              ToQString(plugins::kOutlineWorkspaceDefault))
+                                       .toString());
+  outline_form_layout->addRow(QStringLiteral("Local workspace"), outline_workspace_edit_);
+  outline_collections_edit_ = new oclero::qlementine::LineEdit(outline_page);
+  outline_collections_edit_->setPlaceholderText(
+      QStringLiteral("Comma-separated collection ids; leave empty for all collections"));
+  outline_collections_edit_->setText(
+      outline_settings.value(ToQString(plugins::kOutlineCollectionsSettingsKey)).toString());
+  outline_form_layout->addRow(QStringLiteral("Collections"), outline_collections_edit_);
+  outline_token_edit_ = new oclero::qlementine::LineEdit(outline_page);
+  outline_token_edit_->setEchoMode(QLineEdit::Password);
+  outline_token_edit_->setPlaceholderText(QStringLiteral("Outline API token"));
+  outline_form_layout->addRow(QStringLiteral("API token"), outline_token_edit_);
+  outline_status_label_ = new QLabel(outline_page);
+  outline_status_label_->setObjectName(QStringLiteral("outlineConnectorStatus"));
+  outline_status_label_->setWordWrap(true);
+  QString status_text =
+      QStringLiteral("Connector status is available once the application starts.");
+  if (plugin_host_ != nullptr) {
+    if (const auto* surface =
+            plugin_host_->Ui().Surface(std::string(plugins::kOutlineConnectorPluginId), "status");
+        surface != nullptr) {
+      QStringList lines;
+      for (const auto& child : surface->children) {
+        if (!child.text.empty()) {
+          lines << QString::fromStdString(child.text);
+        }
+        for (const auto& [key, value] : child.key_values) {
+          lines << QStringLiteral("%1: %2").arg(QString::fromStdString(key),
+                                                QString::fromStdString(value));
+        }
+      }
+      if (!lines.isEmpty()) {
+        status_text = lines.join(QStringLiteral("\n"));
+      }
+    }
+  }
+  outline_status_label_->setText(status_text);
+  outline_form_layout->addRow(QStringLiteral("Status"), outline_status_label_);
+  auto* outline_sync_button = new QPushButton(QStringLiteral("Sync now"), outline_page);
+  outline_sync_button->setEnabled(plugin_host_ != nullptr);
+  connect(outline_sync_button, &QPushButton::clicked, this, [this]() {
+    if (plugin_host_ == nullptr) {
+      return;
+    }
+    plugin_host_->Bus().Publish("connector.outline.command.v1", "{\"action\":\"sync\"}");
+    outline_status_label_->setText(
+        QStringLiteral("Sync requested; status updates on the next refresh."));
+  });
+  outline_form_layout->addRow(QString(), outline_sync_button);
+  auto* outline_hint = new QLabel(
+      QStringLiteral("The token is stored in the OS keychain and never written to settings files."),
+      outline_page);
+  outline_hint->setWordWrap(true);
+  outline_form_layout->addRow(QString(), outline_hint);
+  outline_credentials_ =
+      std::make_unique<auth::KeychainCredentials>(ToQString(constants::kApplicationName));
+  const auto existing_outline_token =
+      outline_credentials_->Acquire(std::string(plugins::kOutlineCredentialId));
+  if (existing_outline_token) {
+    outline_token_edit_->setText(QString::fromStdString(*existing_outline_token));
+  }
+
   section_control_->setCurrentIndex(0);
   section_stack_->setCurrentIndex(0);
 
@@ -464,6 +551,37 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent)
 SettingsDialog::~SettingsDialog() = default;
 
 void SettingsDialog::AcceptAndSave() {
+  // Persist the Outline connector settings before accepting. MainWindow saves ProgramSettings
+  // after exec(); these keys are intentionally plugin settings (not part of ProgramSettings) so
+  // other connectors can use the same facade later.
+  {
+    QSettings outline_settings;
+    auto base_url = outline_base_url_edit_->text().trimmed();
+    if (base_url.isEmpty()) {
+      base_url = ToQString(plugins::kOutlineBaseUrlDefault);
+    }
+    auto workspace = outline_workspace_edit_->text().trimmed();
+    if (workspace.isEmpty()) {
+      workspace = ToQString(plugins::kOutlineWorkspaceDefault);
+    }
+    outline_settings.setValue(ToQString(plugins::kOutlineBaseUrlSettingsKey), base_url);
+    outline_settings.setValue(ToQString(plugins::kOutlineWorkspaceSettingsKey), workspace);
+    outline_settings.setValue(ToQString(plugins::kOutlineCollectionsSettingsKey),
+                              outline_collections_edit_->text().trimmed());
+    outline_settings.sync();
+  }
+  if (outline_credentials_) {
+    const auto token = outline_token_edit_->text().trimmed().toStdString();
+    const bool token_saved =
+        token.empty()
+            ? outline_credentials_->Clear(std::string(plugins::kOutlineCredentialId))
+            : outline_credentials_->Save(std::string(plugins::kOutlineCredentialId), token);
+    if (!token_saved) {
+      QMessageBox::warning(
+          this, QStringLiteral("Outline token"),
+          QStringLiteral("Could not update the Outline token in the OS keychain."));
+    }
+  }
   const auto api_key = ai_local_api_key_edit_->text().trimmed();
   if (api_key.isEmpty()) {
     ai_api_key_store_->Clear();

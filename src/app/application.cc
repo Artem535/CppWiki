@@ -3,10 +3,12 @@
 #include <spdlog/spdlog.h>
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QStringList>
 #include <cstddef>
 #include <filesystem>
@@ -19,6 +21,7 @@
 #include "app/application_stylesheet.h"
 #include "auth/ai_api_key_store.h"
 #include "auth/auth_session_manager.h"
+#include "auth/keychain_credentials.h"
 #include "backend/backend_client.h"
 #include "core/ai_endpoint.h"
 #include "core/constants.h"
@@ -30,6 +33,8 @@
 #include "plugins/host.h"
 #include "plugins/live_prompter/live_prompter_plugin.h"
 #include "plugins/meeting_summary/meeting_summary_plugin.h"
+#include "plugins/outline_connector/outline_connector_plugin.h"
+#include "plugins/platform_services.h"
 #include "plugins/search_fts/wiki_fts_plugin.h"
 #include "prompter/cloud_engine.h"
 #include "prompter/generation_runner.h"
@@ -170,8 +175,36 @@ Application::Application(int& argc, char** argv) : qt_application_(argc, argv) {
   document_sync_service_ = std::make_unique<sync::DocumentSyncService>(&qt_application_);
   plugin_executor_ = std::make_unique<plugins::ThreadExecutor>();
   document_access_ = std::make_unique<storage::RepositoryDocumentAccess>();
+  plugin_settings_ = std::make_unique<plugins::QSettingsPluginSettings>();
+  plugin_network_ = std::make_unique<plugins::QtNetworkBroker>();
+  plugin_log_ = std::make_unique<plugins::SpdlogPluginLog>();
+  plugin_credentials_ =
+      std::make_unique<auth::KeychainCredentials>(ToQString(constants::kApplicationName));
   plugins::PlatformServices platform_services;
   platform_services.documents = document_access_.get();
+  platform_services.settings = plugin_settings_.get();
+  platform_services.network = plugin_network_.get();
+  platform_services.credentials = plugin_credentials_.get();
+  platform_services.log = plugin_log_.get();
+  // Match ProgramSettings' default AppDataDirectory layout (~/.local/share/CppWiki on Linux)
+  // so connector state lives beside the rest of the application's data.
+  auto plugin_data_root = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+  if (!plugin_data_root.isEmpty()) {
+    plugin_data_root =
+        QDir(plugin_data_root)
+            .filePath(ToQString(constants::kApplicationName) + QStringLiteral("/plugins"));
+  } else {
+    plugin_data_root = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (!plugin_data_root.isEmpty()) {
+      plugin_data_root = QDir(plugin_data_root).filePath(QStringLiteral("plugins"));
+    }
+  }
+  if (!plugin_data_root.isEmpty()) {
+    const auto root = std::filesystem::path(plugin_data_root.toStdString());
+    std::error_code error;
+    std::filesystem::create_directories(root, error);
+    platform_services.plugin_data_root = root;
+  }
   plugin_host_ =
       std::make_unique<plugins::PluginHost>(*plugin_executor_, std::move(platform_services));
 #if defined(CPPWIKI_ENABLE_CALL_SERVICE)
@@ -187,6 +220,10 @@ Application::Application(int& argc, char** argv) : qt_application_(argc, argv) {
   const auto search_error = plugins::RegisterWikiFtsPlugin(*plugin_host_);
   if (!search_error.empty()) {
     spdlog::error("Could not register the wiki search plugin: {}", search_error);
+  }
+  const auto outline_error = plugins::RegisterOutlineConnectorPlugin(*plugin_host_);
+  if (!outline_error.empty()) {
+    spdlog::error("Could not register the Outline connector plugin: {}", outline_error);
   }
   prompter_key_cache_ = std::make_shared<PrompterKeyCache>();
   prompter_key_store_ = std::make_unique<auth::AiApiKeyStore>(
