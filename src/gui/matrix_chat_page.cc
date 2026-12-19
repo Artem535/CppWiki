@@ -1,0 +1,316 @@
+#include "gui/matrix_chat_page.h"
+
+#include <Quotient/connection.h>
+#include <Quotient/events/roommessageevent.h>
+#include <Quotient/room.h>
+#include <Quotient/roommember.h>
+
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QScrollBar>
+#include <QSignalBlocker>
+#include <QSplitter>
+#include <QTextBrowser>
+#include <QTextCursor>
+#include <QVBoxLayout>
+#include <utility>
+
+namespace cppwiki::gui {
+
+MatrixChatPage::MatrixChatPage(QWidget* parent) : QWidget(parent) {
+  setObjectName(QStringLiteral("matrixChatPage"));
+  setAttribute(Qt::WA_StyledBackground, true);
+
+  auto* root_layout = new QVBoxLayout(this);
+  root_layout->setContentsMargins(12, 12, 12, 12);
+  root_layout->setSpacing(8);
+
+  auto* connect_row = new QHBoxLayout();
+  auto* homeserver_label = new QLabel(QStringLiteral("Homeserver"), this);
+  homeserver_edit_ = new QLineEdit(this);
+  homeserver_edit_->setPlaceholderText(QStringLiteral("https://matrix.example.com"));
+  homeserver_edit_->setClearButtonEnabled(true);
+  auto* user_label = new QLabel(QStringLiteral("User ID"), this);
+  user_edit_ = new QLineEdit(this);
+  user_edit_->setPlaceholderText(QStringLiteral("@user:example.com"));
+  auto* password_label = new QLabel(QStringLiteral("Password"), this);
+  password_edit_ = new QLineEdit(this);
+  password_edit_->setEchoMode(QLineEdit::Password);
+  password_edit_->setPlaceholderText(QStringLiteral("Password"));
+  connect_button_ = new QPushButton(QStringLiteral("Connect"), this);
+  connect_row->addWidget(homeserver_label);
+  connect_row->addWidget(homeserver_edit_, 1);
+  connect_row->addWidget(user_label);
+  connect_row->addWidget(user_edit_, 1);
+  connect_row->addWidget(password_label);
+  connect_row->addWidget(password_edit_, 1);
+  connect_row->addWidget(connect_button_);
+  root_layout->addLayout(connect_row);
+
+  status_label_ = new QLabel(
+      QStringLiteral("Enter a Matrix homeserver, user id and password. OAuth2/MAS SSO is a "
+                     "follow-up."),
+      this);
+  status_label_->setWordWrap(true);
+  root_layout->addWidget(status_label_);
+
+  auto* splitter = new QSplitter(Qt::Horizontal, this);
+  room_list_ = new QListWidget(splitter);
+  room_list_->setMaximumWidth(280);
+  transcript_ = new QTextBrowser(splitter);
+  transcript_->setOpenExternalLinks(false);
+  transcript_->setReadOnly(true);
+  splitter->addWidget(room_list_);
+  splitter->addWidget(transcript_);
+  splitter->setStretchFactor(0, 0);
+  splitter->setStretchFactor(1, 1);
+  root_layout->addWidget(splitter, 1);
+
+  auto* compose_row = new QHBoxLayout();
+  message_edit_ = new QLineEdit(this);
+  message_edit_->setPlaceholderText(QStringLiteral("Select a room to start chatting"));
+  message_edit_->setEnabled(false);
+  send_button_ = new QPushButton(QStringLiteral("Send"), this);
+  send_button_->setEnabled(false);
+  compose_row->addWidget(message_edit_, 1);
+  compose_row->addWidget(send_button_);
+  root_layout->addLayout(compose_row);
+
+  connect(connect_button_, &QPushButton::clicked, this, [this]() { Connect(); });
+  connect(password_edit_, &QLineEdit::returnPressed, this, [this]() { Connect(); });
+  connect(room_list_, &QListWidget::currentItemChanged, this,
+          [this](QListWidgetItem*, QListWidgetItem*) { OnRoomSelected(); });
+  connect(message_edit_, &QLineEdit::returnPressed, this, [this]() { SendMessage(); });
+  connect(send_button_, &QPushButton::clicked, this, [this]() { SendMessage(); });
+}
+
+MatrixChatPage::~MatrixChatPage() {
+  if (connection_ != nullptr) {
+    connection_->stopSync();
+  }
+}
+
+void MatrixChatPage::SetStatus(const QString& message) {
+  status_label_->setText(message);
+}
+
+void MatrixChatPage::Connect() {
+  const QString homeserver_text = homeserver_edit_->text().trimmed();
+  const QString user = user_edit_->text().trimmed();
+  const QString credential = password_edit_->text();
+  if (homeserver_text.isEmpty() || user.isEmpty() || credential.isEmpty()) {
+    SetStatus(QStringLiteral("Enter the Matrix homeserver URL, user id and password."));
+    return;
+  }
+  const QUrl homeserver(homeserver_text);
+  if (!homeserver.isValid() || homeserver.host().isEmpty()) {
+    SetStatus(
+        QStringLiteral("Enter a valid homeserver URL, for example "
+                       "https://matrix.example.com."));
+    return;
+  }
+
+  const std::uint64_t generation = ++connection_generation_;
+  SetStatus(QStringLiteral("Connecting..."));
+  connect_button_->setEnabled(false);
+  selected_room_id_.clear();
+  for (const auto& room_connection : room_connections_) {
+    QObject::disconnect(room_connection);
+  }
+  room_connections_.clear();
+  {
+    const QSignalBlocker blocker(room_list_);
+    room_list_->clear();
+  }
+  transcript_->clear();
+  message_edit_->clear();
+  message_edit_->setEnabled(false);
+  message_edit_->setPlaceholderText(QStringLiteral("Select a room to start chatting"));
+  send_button_->setEnabled(false);
+
+  if (connection_ != nullptr) {
+    connection_->stopSync();
+    connection_->deleteLater();
+    connection_ = nullptr;
+  }
+
+  connection_ = new Quotient::Connection(this);
+  auto* active = connection_;
+  connect(active, &Quotient::Connection::connected, this, [this, generation, active]() {
+    if (generation != connection_generation_ || active != connection_) {
+      return;
+    }
+    SetStatus(QStringLiteral("Connected as %1").arg(active->userId()));
+    password_edit_->clear();
+    active->syncLoop(1000);
+  });
+  connect(active, &Quotient::Connection::loginError, this,
+          [this, generation, active](const QString& message, const QString&) {
+            if (generation != connection_generation_ || active != connection_) {
+              return;
+            }
+            SetStatus(QStringLiteral("Matrix login failed: %1").arg(message));
+            connect_button_->setEnabled(true);
+          });
+  connect(active, &Quotient::Connection::resolveError, this,
+          [this, generation, active](const QString& error) {
+            if (generation != connection_generation_ || active != connection_) {
+              return;
+            }
+            SetStatus(QStringLiteral("Could not resolve the Matrix homeserver: %1").arg(error));
+            connect_button_->setEnabled(true);
+          });
+  connect(active, &Quotient::Connection::syncError, this,
+          [this, generation, active](const QString& message, const QString&) {
+            if (generation != connection_generation_ || active != connection_) {
+              return;
+            }
+            SetStatus(QStringLiteral("Matrix sync failed: %1").arg(message));
+            connect_button_->setEnabled(true);
+          });
+  connect(active, &Quotient::Connection::syncDone, this, [this, generation, active]() {
+    if (generation != connection_generation_ || active != connection_) {
+      return;
+    }
+    RefreshRooms();
+  });
+
+  active->setHomeserver(homeserver)
+      .then([this, generation, active, user, credential](const QList<Quotient::LoginFlow>&) {
+        if (generation != connection_generation_ || active != connection_) {
+          return;
+        }
+        active->loginWithPassword(user, credential, QStringLiteral("CppWiki"));
+      });
+}
+
+void MatrixChatPage::RefreshRooms() {
+  if (connection_ == nullptr) {
+    return;
+  }
+  const QString previous = selected_room_id_;
+  qsizetype restore_row = -1;
+  {
+    const QSignalBlocker blocker(room_list_);
+    room_list_->clear();
+    const auto rooms = connection_->allRooms();
+    for (Quotient::Room* room : rooms) {
+      if (room == nullptr) {
+        continue;
+      }
+      const QString display = room->displayName().isEmpty() ? room->id() : room->displayName();
+      auto* item = new QListWidgetItem(display);
+      item->setData(Qt::UserRole, room->id());
+      item->setToolTip(room->id());
+      room_list_->addItem(item);
+      if (room->id() == previous) {
+        restore_row = room_list_->count() - 1;
+      }
+    }
+    if (restore_row >= 0) {
+      room_list_->setCurrentRow(static_cast<int>(restore_row));
+    } else if (room_list_->count() > 0) {
+      room_list_->setCurrentRow(0);
+    }
+  }
+
+  if (room_list_->count() == 0) {
+    selected_room_id_.clear();
+    message_edit_->setEnabled(false);
+    send_button_->setEnabled(false);
+    for (const auto& room_connection : room_connections_) {
+      QObject::disconnect(room_connection);
+    }
+    room_connections_.clear();
+    RenderCurrentRoom();
+    return;
+  }
+  OnRoomSelected();
+}
+
+auto MatrixChatPage::CurrentRoom() const -> Quotient::Room* {
+  if (connection_ == nullptr || selected_room_id_.isEmpty()) {
+    return nullptr;
+  }
+  return connection_->room(selected_room_id_);
+}
+
+void MatrixChatPage::OnRoomSelected() {
+  QListWidgetItem* item = room_list_->currentItem();
+  if (item == nullptr) {
+    return;
+  }
+  const QString room_id = item->data(Qt::UserRole).toString();
+  if (room_id != selected_room_id_) {
+    selected_room_id_ = room_id;
+    for (const auto& room_connection : room_connections_) {
+      QObject::disconnect(room_connection);
+    }
+    room_connections_.clear();
+    Quotient::Room* room = connection_ == nullptr ? nullptr : connection_->room(room_id);
+    if (room != nullptr) {
+      room_connections_.append(connect(
+          room, &Quotient::Room::changed, this,
+          [this](Quotient::Room::Changes) { RenderCurrentRoom(); }, Qt::QueuedConnection));
+      room_connections_.append(connect(
+          room, &Quotient::Room::pendingEventAdded, this,
+          [this](const Quotient::RoomEvent*) { RenderCurrentRoom(); }, Qt::QueuedConnection));
+      room_connections_.append(connect(
+          room, &Quotient::Room::pendingEventMerged, this, [this]() { RenderCurrentRoom(); },
+          Qt::QueuedConnection));
+    }
+  }
+  message_edit_->setEnabled(true);
+  send_button_->setEnabled(true);
+  message_edit_->setPlaceholderText(QStringLiteral("Message %1").arg(item->text()));
+  RenderCurrentRoom();
+}
+
+void MatrixChatPage::RenderCurrentRoom() {
+  Quotient::Room* room = CurrentRoom();
+  transcript_->clear();
+  if (room == nullptr) {
+    return;
+  }
+
+  const auto append_event = [this, room](const Quotient::RoomEvent* event) {
+    const auto* message = Quotient::eventCast<const Quotient::RoomMessageEvent>(event);
+    if (message == nullptr) {
+      return;
+    }
+    QString author = room->member(message->senderId()).displayName();
+    if (author.isEmpty()) {
+      author = message->senderId();
+    }
+    QString body = message->plainBody().toHtmlEscaped();
+    body.replace(QLatin1Char('\n'), QStringLiteral("<br>"));
+    transcript_->moveCursor(QTextCursor::End);
+    transcript_->insertHtml(
+        QStringLiteral("<div><b>%1</b>: %2</div>").arg(author.toHtmlEscaped(), body));
+    transcript_->moveCursor(QTextCursor::End);
+  };
+
+  for (const auto& item : room->messageEvents()) {
+    append_event(item.event());
+  }
+  for (const auto& item : room->pendingEvents()) {
+    append_event(item.event());
+  }
+  transcript_->verticalScrollBar()->setValue(transcript_->verticalScrollBar()->maximum());
+}
+
+void MatrixChatPage::SendMessage() {
+  Quotient::Room* room = CurrentRoom();
+  const QString text = message_edit_->text().trimmed();
+  if (room == nullptr || text.isEmpty()) {
+    return;
+  }
+  room->postText(text);
+  message_edit_->clear();
+  message_edit_->setFocus();
+}
+
+}  // namespace cppwiki::gui

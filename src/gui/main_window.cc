@@ -36,7 +36,11 @@
 #include "backend/backend_client.h"
 #include "core/constants.h"
 #include "core/qt_string.h"
+#if defined(CPPWIKI_ENABLE_MATRIX)
+#include "gui/matrix_chat_page.h"
+#else
 #include "gui/chat_page.h"
+#endif
 #include "gui/coming_soon_widget.h"
 #include "gui/document_file_exchange.h"
 #include "gui/main_window_helpers.h"
@@ -669,7 +673,11 @@ void MainWindow::BuildUi() {
 
   mode_stack_ = new QStackedWidget(root_widget);
   mode_stack_->addWidget(shell_widget_);
+#if defined(CPPWIKI_ENABLE_MATRIX)
+  chat_page_ = new gui::MatrixChatPage(mode_stack_);
+#else
   chat_page_ = new gui::ChatPage(mode_stack_);
+#endif
   mode_stack_->addWidget(chat_page_);
   ai_chat_page_ = new gui::ComingSoonWidget(
       QStringLiteral("AI Chat"),

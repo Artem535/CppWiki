@@ -255,6 +255,16 @@ target_link_libraries(cppwiki_app
         cppwiki_document
 )
 
+if (CPPWIKI_ENABLE_MATRIX)
+    target_sources(cppwiki_app
+            PRIVATE
+            gui/matrix_chat_page.cc
+            gui/matrix_chat_page.h
+    )
+    target_compile_definitions(cppwiki_app PRIVATE CPPWIKI_ENABLE_MATRIX=1)
+    target_link_libraries(cppwiki_app PRIVATE QuotientQt6)
+endif ()
+
 qt_add_resources(cppwiki_app cppwiki_qml_resources
         PREFIX "/cppwiki"
         FILES

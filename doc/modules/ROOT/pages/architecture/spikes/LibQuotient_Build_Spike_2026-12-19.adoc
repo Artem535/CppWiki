@@ -126,6 +126,31 @@ installed libQuotient shared library embeds the Rust crypto code but adds its si
 license notices.
 |===
 
+== Follow-up: opt-in integration landed
+
+The first integration slice is behind the off-by-default CMake option
+`CPPWIKI_ENABLE_MATRIX`:
+
+* the build finds an installed `QuotientQt6` package, asks Qt 6.8+ and its `Sql`/`Test`
+  components (plus `CorePrivate` on Qt 6.10+), and links it to `cppwiki_app`;
+* `cppwiki_app` is compiled as C++23 when the option is on, because `QuotientQt6`
+  propagates `cxx_std_23`;
+* CppWiki keeps building QtKeychain through FetchContent. libQuotient's package calls
+  `find_package(Qt6Keychain)`; `Qt6Keychain_DIR` is pointed at a small config shim in
+  `cmake/qtkeychain-shim/` so that lookup reuses the existing `qt6keychain` target instead of
+  requiring a second installed QtKeychain;
+* a `MatrixChatPage` (`src/gui/matrix_chat_page.*`) replaces the Mattermost chat page in the
+  Chat rail mode when the option is on. It logs in with homeserver + user id + password,
+  shows joined rooms and room messages, and sends text through libQuotient. MAS/OAuth2 SSO,
+  E2EE policy, files/voice messages and calls are out of scope of this slice.
+
+Verified on the spike environment by configuring with `-DCPPWIKI_ENABLE_MATRIX=ON` and the
+local libQuotient prefix, building `cppwiki_app`, and starting it offscreen for 8 seconds
+without a crash. The desktop build without the option is unchanged. CI (including a Rust
+build job) and the remaining consumer dependencies (SQLite pkg-config, an installed
+libQuotient package in the runner) still need to be added before enabling the option by
+default.
+
 == Recommendation
 
 libQuotient 0.10 is viable on this toolchain: it builds, logs in against Synapse and
