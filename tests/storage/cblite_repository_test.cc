@@ -14,9 +14,14 @@
 #include <utility>
 #include <vector>
 
+#include "document/block_note_snapshot.h"
 #include "document/meeting_document_schema.h"
 #include "meeting/meeting_recorder.h"
+#include "plugins/executor.h"
+#include "plugins/host.h"
+#include "plugins/search_fts/wiki_fts_plugin.h"
 #include "storage/cblite_document_repository.h"
+#include "storage/document_access.h"
 #include "sync/sync_bootstrap.h"
 
 namespace {
@@ -634,6 +639,61 @@ auto TestCbliteRepositoryKnowledgeRecordLifecycle() -> void;
 auto TestCbliteRepositoryArtifactRecordLifecycle() -> void;
 auto TestCbliteContextPackRecordLifecycle() -> void;
 auto TestCbliteRepositoryMeetingRecorderRoundTrip() -> void;
+auto TestCbliteRepositorySearchAccess() -> void;
+
+auto TestCbliteRepositorySearchAccess() -> void {
+  const auto test_directory =
+      std::filesystem::temp_directory_path() / "cppwiki-cblite-search-test" / "database";
+  std::filesystem::remove_all(test_directory);
+  const cppwiki::storage::CbliteDocumentRepositoryOptions options{
+      .database_directory = test_directory,
+      .database_name = "search_test_db",
+  };
+  auto repository = std::make_shared<cppwiki::storage::CbliteDocumentRepository>(options);
+  auto record = MakeDocument("page-search", "Search page", 0);
+  const QJsonObject block{
+      {QStringLiteral("id"), QStringLiteral("b1")},
+      {QStringLiteral("type"), QStringLiteral("paragraph")},
+      {QStringLiteral("content"),
+       QJsonArray{QJsonObject{
+           {QStringLiteral("type"), QStringLiteral("text")},
+           {QStringLiteral("text"), QStringLiteral("cblite unique phrase")},
+           {QStringLiteral("styles"), QJsonObject{}},
+       }}},
+  };
+  record.raw_snapshot_json =
+      cppwiki::document::MakeBlockNoteSnapshotJson("page-search", "Search page", QJsonArray{block})
+          .toStdString();
+  Require(!repository->SaveDocument(record).error.has_value(),
+          "the CBLite search fixture should save");
+
+  cppwiki::storage::RepositoryDocumentAccess access(repository);
+  cppwiki::plugins::InlineExecutor executor;
+  cppwiki::plugins::PlatformServices services;
+  services.documents = &access;
+  cppwiki::plugins::PluginHost host(executor, services);
+  Require(cppwiki::plugins::RegisterWikiFtsPlugin(host).empty(),
+          "the FTS plugin should register on CBLite storage");
+  host.LoadAll();
+  host.StartAll();
+  Require(host.State("cppwiki.search.fts") == cppwiki::plugins::PluginState::kStarted,
+          "the FTS plugin should start on CBLite storage");
+  const auto results = host.Search("cblite unique phrase");
+  bool found = false;
+  for (const auto& result : results) {
+    if (result.provider_id == "cppwiki.search.fts" &&
+        result.response.status == cppwiki::plugins::SearchStatus::kOk) {
+      for (const auto& hit : result.response.hits) {
+        if (hit.document_id == "page-search" && hit.kind == "wikiPage") {
+          found = true;
+        }
+      }
+    }
+  }
+  Require(found, "CBLite documents should be searchable through DocumentAccess");
+  host.StopAll();
+  std::filesystem::remove_all(test_directory);
+}
 
 auto TestCbliteRepositoryMeetingRecorderRoundTrip() -> void {
   const auto test_directory =
@@ -731,6 +791,7 @@ auto main() -> int {
     TestCbliteRepositoryArtifactRecordLifecycle();
     TestCbliteContextPackRecordLifecycle();
     TestCbliteRepositoryMeetingRecorderRoundTrip();
+    TestCbliteRepositorySearchAccess();
   } catch (const std::exception& e) {
     spdlog::error("Unhandled exception: {}", e.what());
     return EXIT_FAILURE;

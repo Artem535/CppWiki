@@ -9,6 +9,7 @@
 #include "core/qt_string.h"
 #include "document/block_note_snapshot.h"
 #include "document/document_kind_registry.h"
+#include "document/document_plain_text.h"
 #include "document/meeting_document_schema.h"
 
 namespace cppwiki::document {
@@ -159,6 +160,7 @@ auto MakeWikiPageDescriptor() -> DocumentKindDescriptor {
       .property_catalog = {StatusPropertySpec({"Draft", "Published"}, "Draft"),
                            OwnerPropertySpec()},
       .editor_factory = nullptr,
+      .plain_text = &BlockNotePlainTextFromSnapshot,
   };
 }
 
@@ -183,6 +185,7 @@ auto MakeJupyterNotebookDescriptor() -> DocumentKindDescriptor {
       .icon_resource_path = ":/cppwiki/icons/document-jupyter-notebook.svg",
       .property_catalog = {StatusPropertySpec({"Draft", "Reviewed"}, "Draft"), OwnerPropertySpec()},
       .editor_factory = nullptr,
+      .plain_text = &JsonPlainTextFromSnapshot,
   };
 }
 
@@ -207,6 +210,7 @@ auto MakeExcalidrawCanvasDescriptor() -> DocumentKindDescriptor {
       .icon_resource_path = ":/cppwiki/icons/document-excalidraw-canvas.svg",
       .property_catalog = {StatusPropertySpec({"Draft", "Final"}, "Draft"), OwnerPropertySpec()},
       .editor_factory = nullptr,
+      .plain_text = &JsonPlainTextFromSnapshot,
   };
 }
 
@@ -232,6 +236,7 @@ auto MakeOpenApiSpecDescriptor() -> DocumentKindDescriptor {
       .property_catalog = {StatusPropertySpec({"Draft", "Stable", "Deprecated"}, "Draft"),
                            OwnerPropertySpec()},
       .editor_factory = nullptr,
+      .plain_text = &JsonPlainTextFromSnapshot,
   };
 }
 
@@ -263,6 +268,7 @@ auto MakeProjectBoardDescriptor() -> DocumentKindDescriptor {
       // The project board's native editor lives with the widget, in the GUI layer, which
       // attaches it at startup (gui::RegisterBuiltInDocumentKindEditors).
       .editor_factory = nullptr,
+      .plain_text = &JsonPlainTextFromSnapshot,
   };
 }
 
@@ -281,6 +287,7 @@ auto MakeTaskDescriptor() -> DocumentKindDescriptor {
       .icon_resource_path = "",
       .property_catalog = {},
       .editor_factory = nullptr,
+      .plain_text = &BlockNotePlainTextFromSnapshot,
   };
 }
 
