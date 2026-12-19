@@ -1,0 +1,789 @@
+= Chat and Messenger Platform Options for CppWiki
+:revdate: 2026-12-19
+:status: Research note
+
+== Purpose
+
+CppWiki is a Qt 6/C++20, desktop-first, offline-first wiki. It uses Authentik
+for OIDC, a userver backend, and Couchbase Lite/Sync Gateway. The current chat
+direction is a native Qt client for self-hosted Mattermost over REST v4 +
+WebSocket; a basic client and chat page already exist under `src/mattermost/`
+and `src/gui/chat_page.*`. Meetings are being built separately on LiveKit
+(native C++ audio capture/transport, sherpa-onnx transcription, meeting
+documents, live prompter).
+
+This note evaluates whether a ready-made self-hosted chat/messenger platform or
+a reusable chat UI/SDK should replace or complement Mattermost. It does not
+adopt a dependency, does not change the existing client, and does not decide the
+call architecture.
+
+The findings were checked against primary sources on 2026-12-19. Capabilities
+and licences change quickly: Mattermost changed its free offerings in 2025-2026,
+and its Calls plugin is moving between an RTCD-based v1 and a LiveKit-based v2.
+Re-check all product and licence facts before adoption. Items marked *unverified*
+were not confirmed from a primary source. Absence statements ("no SDK found",
+"no OIDC found") reflect the official docs and repositories reviewed, not an
+exhaustive search of every community project.
+
+== Criteria
+
+* one Authentik login: OIDC directly, or OAuth/SAML terminated by Authentik,
+  without a second user directory;
+* channels, DMs, threads/replies, files, and voice messages;
+* a REST/WebSocket (or equivalent) API usable from a native Qt/C++ client,
+  ideally with an SDK;
+* calls that can use the existing LiveKit stack or another declared provider,
+  without locking out meeting documents and the prompter workflow;
+* a small self-hosted footprint and an operationally simple deployment;
+* licence compatibility with CppWiki (AGPL-3.0) and acceptable upstream terms;
+* ability to reuse an existing web UI in `QWebEngineView` or reuse components
+  and SDKs instead of writing the chat UI from scratch;
+* integration effort and long-term risk.
+
+== Candidate comparison
+
+The table is a summary of the per-candidate notes below; the exact source URLs
+for each row are given in those notes and in <<Sources>>.
+
+[cols="1,2,2,2,3,2,2,2", options="header"]
+|===
+| Candidate
+| Server stack / weight
+| Server licence
+| Native C++/Qt path
+| Channels / DMs / threads / files / voice
+| Calls
+| Authentik OIDC/OAuth
+| Web UI in QWebEngineView / reuse
+
+| Mattermost
+| Go; single Linux binary + PostgreSQL. Calls add RTCD (v1) or LiveKit (v2).
+| Source AGPLv3 or commercial; compiled Team Edition MIT; webapp Apache-2.0; Entry is free commercial.
+| REST v4 + WebSocket; no official C++/Qt SDK. OAuth2 public clients with PKCE are documented for apps.
+| Yes / yes / yes / yes / no first-class voice message (community plugin or audio attachments).
+| Calls plugin: v1 uses RTCD, v2 is LiveKit-based; plan and usage-limit caveats.
+| OIDC on Entry, Professional, Enterprise, Enterprise Advanced; not Team Edition.
+| Web app loads as a page; iframe embedding is disabled by default and discouraged (clickjacking).
+
+| Rocket.Chat
+| Node.js + MongoDB; multiple services; heavier than Mattermost.
+| MIT outside `ee/`; `ee/` is proprietary and needs a subscription.
+| REST + Realtime API over WebSockets (DDP); no official C++/Qt SDK.
+| Yes / yes / yes / yes / yes (built-in audio messages).
+| Provider apps (Jitsi, Pexip, ...); built-in LiveKit provider is commercial-only.
+| OIDC not on Community; SAML on Starter from 9.0; SSO in commercial plans.
+| Iframe/Chat Engine integration is documented; top-level page also possible.
+
+| Matrix (Synapse + Element)
+| Python Synapse + PostgreSQL + reverse proxy; LiveKit + auth service for calls.
+| Synapse AGPL-3.0; Element Web/Call AGPL-3.0 or commercial; rust SDK Apache-2.0; libQuotient LGPL-2.1.
+| HTTP JSON Client-Server API with `/sync`; Matrix SSO login flow; Rust SDK (not C++); libQuotient is Qt/C++.
+| Yes / yes / yes / yes / yes (Element, MSC3245).
+| Element Call on MatrixRTC + LiveKit; needs LiveKit and an authorization service.
+| Free OIDC in Synapse, including an Authentik example.
+| Element Web loads as a page; Element Call has widget/embedded modes.
+
+| Zulip
+| Django/Tornado + PostgreSQL, Redis, RabbitMQ, memcached, nginx; medium weight.
+| Apache-2.0.
+| REST + event queue over long-polling; client libraries include Python and JS, no C++/Qt SDK found.
+| Channels (streams) / DMs / topic-based threads / files / voice messages not supported.
+| External provider links (Jitsi, Zoom, BigBlueButton, ...); no in-app LiveKit.
+| Generic OIDC backend is self-hosted and free; no paid SSO gate found.
+| Web app loads as a page; no component/embedding contract found.
+
+| Stoat (formerly Revolt)
+| Rust services + MongoDB, Redis/KeyDB, RabbitMQ, S3/MinIO, LiveKit; self-host guide starts at 2 vCPU / 2 GB.
+| AGPL-3.0; branding restrictions.
+| REST + WebSocket (Bonfire) with OpenAPI; no official C++/Qt SDK found.
+| Yes / yes / no (not planned) / yes / no (open PR).
+| LiveKit voice/video channels.
+| No OIDC/SSO support found (*unverified* as an explicit policy; no OIDC configuration exists in the published config).
+| Web client/PWA; most official clients do not support self-hosted instances.
+
+| Twake Chat
+| Not a server: a Flutter Matrix client; servers are Matrix/Synapse plus a Twake identity server.
+| AGPL-3.0 client.
+| Matrix protocol; Flutter, no C++/Qt SDK; identity server takes `OIDC_ISSUER`.
+| Yes / yes / yes / yes / yes (README).
+| Matrix/LiveKit ecosystem (not evaluated in the client repo).
+| Via Matrix / Twake identity server OIDC.
+| Flutter app; no Qt or web-component reuse documented.
+
+| Nextcloud Talk
+| Full Nextcloud (PHP + database + web server) plus Talk; HPB signaling + Janus for scale.
+| AGPL-3.0.
+| OCS API + signaling WebSocket; no C++/Qt SDK found.
+| Yes / yes / yes (capability) / yes / yes (`voice-message-sharing` capability).
+| High-performance backend: signaling + WebRTC gateway (Janus); not LiveKit.
+| Nextcloud OpenID Connect user backend app.
+| Talk is a Nextcloud app; load inside Nextcloud; no standalone Qt reuse.
+
+| Wire
+| Haskell services on Kubernetes; production plan: at least 15-17 VMs outside Kubernetes.
+| AGPL-3.0 server; GPL-3.0 clients.
+| Own API/WebSocket; Swift/Kotlin clients; no C++/Qt SDK found.
+| Yes / yes / threads unverified / yes / yes (audio messages).
+| Own end-to-end encrypted calling stack; not LiveKit.
+| SAML IdP integration; OIDC not found.
+| Web app loads as a page; no component/embedding contract found.
+|===
+
+== Per-candidate notes
+
+=== Mattermost
+
+*API/SDK.* The native API is REST v4 (`/api/v4`) plus a WebSocket at
+`/api/v4/websocket`, authenticated by the standard API token/cookie or an
+authentication challenge: link:https://docs.mattermost.com/api/reference/connect-web-socket[Mattermost WebSocket reference],
+link:https://docs.mattermost.com/api/reference/mattermost-api[Mattermost API reference].
+No official C++/Qt SDK was found. For a native client, Mattermost documents
+OAuth 2.0 applications, including public clients that must use PKCE and receive
+access tokens but no refresh tokens, and an OAuth user-info endpoint:
+link:https://docs.mattermost.com/developers/integrate/apps/authentication/oauth2[Use OAuth2.0 with Mattermost].
+The existing PoC instead uses a personal access token.
+
+*SSO.* Mattermost OpenID Connect, SAML, Entra ID, etc. are listed for Entry,
+Professional, Enterprise, and Enterprise Advanced, not Team Edition:
+link:https://docs.mattermost.com/administration-guide/onboard/sso-openidconnect[OpenID Connect SSO].
+With v11, Team Edition dropped GitLab SSO and its user limit was lowered to 250;
+SSO moved to the free, commercially licensed Entry, which has server-wide usage
+limits: link:https://docs.mattermost.com/product-overview/editions-and-offerings[Editions and Offerings],
+link:https://forum.mattermost.com/t/mattermost-v11-changes-in-free-offerings/25126[Mattermost v11 changes in free offerings].
+Authentik can act as a generic OIDC provider to Mattermost via the discovery
+endpoint, but only in an edition/plan that includes OIDC.
+
+*Calls/audio.* Calls is a plugin. The deployment guide describes an RTCD
+(Real-Time Communication Daemon) service for production/scale, and Mattermost
+documents that either the plugin's built-in RTC server or an external RTCD can
+be used: link:https://docs.mattermost.com/deployment-guide/calls/calls-deployment-guide[Calls deployment guide].
+Calls v2 is LiveKit-based: the official v12.2 announcement says the mobile app
+has "one for the v1 Calls plugin and one for the v2 plugin, which is LiveKit-based":
+link:https://mattermost.com/blog/mattermost-v12-2-calls-that-follow-your-operators-onto-mobile/[Mattermost v12.2].
+The Calls page says 1:1 calls are available to all customers and group calls up
+to 50 concurrent users require Professional/Enterprise/Cloud, while the editions
+page lists Calls on Entry with a 40-minute limit:
+link:https://docs.mattermost.com/end-user-guide/collaborate/make-calls[Make calls],
+link:https://docs.mattermost.com/product-overview/editions-and-offerings[Editions and Offerings].
+The exact Entry split is inconsistent across pages and should be verified.
+Mattermost core has no first-class voice-message feature in its documentation;
+recording is provided by the community MIT plugin
+link:https://github.com/streamer45/mattermost-plugin-voice[Mattermost Voice Plugin]
+(web/desktop only), or by uploading audio files (MP3/M4A preview supported):
+link:https://docs.mattermost.com/end-user-guide/collaborate/share-files-in-messages[Share files in messages].
+A native voice-message request remains open in the Mattermost forum:
+link:https://forum.mattermost.com/t/native-voice-messages-support-on-web-and-mobile/26069[Native voice messages request].
+A native client can record with the existing C++ audio capture and upload the
+file, but there is no voice-message message type or waveform UI in core.
+
+*Deployment.* Mattermost Team Edition is a single Linux binary with PostgreSQL:
+link:https://docs.mattermost.com/product-overview/editions-and-offerings[Editions and Offerings].
+Calls adds either the plugin's RTC server or RTCD; the LiveKit-based v2 adds a
+LiveKit deployment. PostgreSQL is mandatory. This is the smallest server
+footprint among the candidates.
+
+*License.* The open-source project's source is AGPLv3 or a commercial licence;
+compiled releases from Mattermost, Inc. use an MIT-compiled licence for Team
+Edition; `webapp/` and other admin/configuration files are Apache-2.0; Enterprise
+features are under commercial/Source Available terms:
+link:https://github.com/mattermost/mattermost/blob/master/LICENSE.txt[Mattermost LICENSE.txt].
+Calls has the same split, with a separate enterprise licence:
+link:https://github.com/mattermost/mattermost-plugin-calls[Mattermost Calls repository].
+CppWiki would consume the server over its API as a separate service rather than
+link against its code; whether any bundling or distribution creates obligations
+still needs legal review. Using Entry, bundling its compiled binary, or reusing
+the Mattermost webapp raises commercial/trademark and distribution questions. Mattermost's trademark policy requires changing the Mattermost
+name/logo for derivative community builds (see the licence file).
+
+*Risks.* (1) The SSO requirement turns a free, permissive Team Edition into a
+commercial Entry/paid decision; Entry has a 10,000-message channel history cap,
+40-minute Calls, no compliance features, and is aimed at teams under 50 users
+(link:https://docs.mattermost.com/product-overview/editions-and-offerings[Editions and Offerings]).
+(2) The Calls architecture is in motion (RTCD v1 vs LiveKit v2); plan and
+feature splits differ by page. The editions page footnotes several Entry limits
+as "will take effect in a future release", so verify which limits are active. (3) There is no official C++/Qt client SDK and no
+first-class voice-message API. (4) The native OAuth2/PKCE path is documented for
+apps, but public clients get no refresh tokens; the token/session lifecycle for
+a desktop client still needs design. (5) The official embedding guidance prefers launching Mattermost from a
+link/button in a new window or tab, warns about clickjacking, and disables
+iframe embedding by default; loading the webapp as a top-level page in
+`QWebEngineView` is ordinary browser use, not the recommended iframe
+integration:
+link:https://docs.mattermost.com/developers/integrate/customization/embedding[Embed Mattermost].
+
+=== Rocket.Chat
+
+*API/SDK.* Rocket.Chat exposes a REST API and a Realtime API over WebSockets
+(DDP): link:https://docs.rocket.chat/apidocs/rocketchat-api[Rocket.Chat API],
+link:https://docs.rocket.chat/apidocs/realtimeapi[Realtime API].
+No official C++/Qt SDK was found. Threads use `tmid` and are exposed through the
+API and UI:
+link:https://docs.rocket.chat/v1/docs/threads[Threads],
+link:https://docs.rocket.chat/apidocs/messaging-api[Messaging API].
+
+*SSO.* OpenID Connect is documented as not available on Community workspaces;
+SSO (SAML, OAuth 2.0, OpenID Connect) is part of commercial plans:
+link:https://docs.rocket.chat/docs/openid-connect[OpenID Connect],
+link:https://rocket.chat/plans[Rocket.Chat plans].
+SAML became available on Starter workspaces and premium plans from 9.0, but not
+Community: link:https://docs.rocket.chat/docs/saml[SAML].
+Authentik could therefore use SAML with a Starter/paid workspace, or OIDC only
+with a paid workspace.
+
+*Calls/audio.* Calls are run through provider apps such as Jitsi or Pexip:
+link:https://docs.rocket.chat/docs/conference-call-admin-guide[Conference call admin guide].
+A built-in LiveKit provider exists but is available only on Commercial,
+Government, and Defense plans:
+link:https://docs.rocket.chat/docs/livekit[LiveKit].
+Audio messages can be recorded and sent in a room, with workspace settings for
+the recorder and bit rate: link:https://docs.rocket.chat/docs/messages[Messaging].
+
+*Deployment.* Rocket.Chat 9.x requires MongoDB 8.0+ and Node.js (22 or 24):
+link:https://docs.rocket.chat/docs/system-requirements[System requirements].
+It is a Node/MongoDB multi-service deployment, heavier and more operationally
+complex than Mattermost's single binary + PostgreSQL.
+
+*License.* Core content outside `apps/meteor/ee/` and `ee/` is MIT; those
+directories use a separate Enterprise Edition licence requiring a subscription:
+link:https://github.com/RocketChat/Rocket.Chat/blob/develop/LICENSE[LICENSE],
+link:https://github.com/RocketChat/Rocket.Chat/blob/develop/apps/meteor/ee/LICENSE[EE licence].
+The split is permissive for the core and proprietary for enterprise features.
+
+*Risks.* OIDC is premium; the free path to one Authentik login is SAML on
+Starter, not OIDC. LiveKit is also premium. MongoDB and Node must be maintained
+separately. There is no native C++/Qt SDK. Rocket.Chat does document iframe
+integration and authentication (Chat Engine):
+link:https://docs.rocket.chat/docs/chat-engine[Chat Engine],
+link:https://docs.rocket.chat/docs/configuring-iframe-auth[Configuring iframe authentication],
+but that does not remove the licensing and stack-generation differences.
+
+=== Matrix (Synapse + Element)
+
+*API/SDK.* Matrix has an HTTP JSON Client-Server API, with event delivery via
+`/sync` and per-message threads using `m.thread`:
+link:https://spec.matrix.org/latest/client-server-api/[Matrix Client-Server API].
+The Client-Server API is not WebSocket-based in the way Mattermost's is; a
+native client polls/syncs over HTTP. The spec defines an SSO login flow in which
+the browser is redirected back with a short-lived `loginToken`, which the client
+exchanges via `m.login.token`; it explicitly says native applications typically
+carry this out in an embedded web view (same Client-Server API, SSO login
+section).
+The Matrix Rust SDK is production-ready and Apache-2.0, with high-level
+`matrix-sdk-ui`; official bindings target Swift/iOS, UniFFI
+(Kotlin/Swift/Python/Ruby), JavaScript/Wasm, and Node.js, not C++:
+link:https://github.com/matrix-org/matrix-rust-sdk[Matrix Rust SDK],
+link:https://github.com/matrix-org/matrix-rust-sdk/blob/main/bindings/README.md[bindings].
+The Qt-native option is libQuotient (LGPL-2.1-or-later), an offscreen Qt SDK
+used by Quaternion and NeoChat. It requires Qt 6.8+, reasonably complete C++23,
+a Rust toolchain, Corrosion 0.6.1+, QtKeychain, and is still labelled beta:
+link:https://github.com/quotient-im/libQuotient[libQuotient],
+link:https://github.com/quotient-im/libQuotient/blob/dev/COPYING[LGPL-2.1].
+It exposes Matrix APIs and call signalling helpers, not a ready-made chat UI or
+WebRTC media stack.
+
+*SSO.* Synapse has built-in OpenID Connect support and ships an explicit
+Authentik configuration example (generic OIDC provider, RSA signing keys):
+link:https://element-hq.github.io/synapse/latest/openid.html[Synapse OpenID Connect].
+This is in the open-source Synapse server, with no paid SSO tier.
+
+*Calls/audio.* Element Call is a Matrix video-conferencing application built on
+MatrixRTC (MSC4143) with LiveKit as the backend (MSC4195). It documents
+standalone, widget, and experimental React-component modes, and self-hosting
+requires a LiveKit server plus the MatrixRTC authorization service:
+link:https://github.com/element-hq/element-call[Element Call].
+That aligns with the existing LiveKit choice, but the MatrixRTC glue (room state
+events, JWT authorization service, call membership) is Matrix-specific and the
+spec is still proposal-level. Element supports voice messages (MSC3245), and
+Matrix threads, DMs, and files are handled by the normal room/event model:
+link:https://element.io/blog/introducing-voice-messages-and-so-much-more/[Element voice messages].
+
+*Deployment.* Synapse is a Python/PostgreSQL service; production requires
+PostgreSQL (SQLite is testing-only), a reverse proxy, and TURN for reliable VoIP;
+federation is optional but adds complexity:
+link:https://element-hq.github.io/synapse/latest/setup/installation.html[Synapse installation].
+Calling adds LiveKit and an authorization service on top. Dendrite, the
+Go alternative, is in maintenance mode, gets only security fixes, and lacks
+Sliding Sync and next-gen OIDC:
+link:https://github.com/element-hq/dendrite/blob/main/README.md[Dendrite].
+LiveKit is therefore the practical call path, not Jitsi.
+
+*License.* Synapse is AGPL-3.0:
+link:https://github.com/element-hq/synapse/blob/develop/LICENSE-AGPL-3.0[Synapse licence].
+Element Web is multi-licensed AGPL-3.0, GPL-3.0, or a commercial licence:
+link:https://github.com/element-hq/element-web#copyright--license[Element Web licence].
+Element Call is dual-licensed AGPL-3.0/commercial:
+link:https://github.com/element-hq/element-call[Element Call].
+The Rust SDK is Apache-2.0; libQuotient is LGPL-2.1-or-later. As a separate service,
+Synapse's AGPL terms apply to Synapse itself; CppWiki would not combine code with
+it through the network API, but legal review is still needed. Reusing or
+modifying Element Web/Element Call as embedded web assets would be provided
+under AGPL-3.0 (or commercial terms), which is compatible with CppWiki's
+AGPL-3.0 but requires source-offer compliance.
+
+*Risks.* More moving parts than Mattermost: Synapse, PostgreSQL, reverse proxy,
+LiveKit, MatrixRTC authorization service, TURN, and optional federation. Matrix
+threads and voice messages exist, but there is no official C++/Qt SDK: the
+choices are a Rust/UniFFI bridge, libQuotient (beta, C++23/Qt 6.8+, Rust build
+toolchain), or reimplementing the Client-Server API in C++. libQuotient is the
+closest fit to a Qt Widgets app but would require toolchain modernisation and
+still needs a UI. Element Call is a web app, and MatrixRTC/LiveKit integration
+is not yet a stable, documented native-client contract.
+
+=== Zulip
+
+*API/SDK.* Zulip has a REST API plus a long-polling event queue
+(`POST /register`, `GET /events`), not a WebSocket event API:
+link:https://zulip.com/api/[Zulip API],
+link:https://zulip.com/api/get-events[Get events].
+Zulip's documented client libraries include Python and JavaScript; no C++/Qt SDK
+was found: link:https://zulip.com/api/client-libraries[Client libraries].
+Threads are expressed as topics (subject/topic on each message), not as
+per-message thread replies.
+
+*SSO.* Zulip supports a generic OpenID Connect backend configured in
+`AUTHENTICATION_BACKENDS`, with an `auto_signup` option:
+link:https://zulip.readthedocs.io/en/stable/production/authentication-methods.html[Authentication methods].
+This is part of the self-hosted Apache-2.0 server; no paid SSO gate was found.
+
+*Calls/audio.* Calls are external provider links (Jitsi, Zoom, BigBlueButton,
+Nextcloud Talk, Webex, Google Meet), inserted as a message link:
+link:https://zulip.readthedocs.io/en/stable/production/video-calls.html[Video call providers],
+link:https://zulip.com/help/start-a-call[Start a call].
+There is no in-app LiveKit integration in the checked docs. Zulip has no native
+voice-message recording; the corresponding request is open:
+link:https://github.com/zulip/zulip/issues/10643[Zulip issue #10643],
+link:https://github.com/zulip/zulip/pull/39660[voice-message PR].
+(Audio files can be uploaded and previewed, but that is not a voice-message
+workflow.) Treat the absence of native voice messages as verified by these open
+items, not as a product claim.
+
+*Deployment.* Zulip is Python/Django + Tornado with nginx, PostgreSQL, Redis,
+RabbitMQ, and memcached:
+link:https://zulip.readthedocs.io/en/stable/overview/architecture-overview.html[Zulip architecture].
+This is a medium-weight multi-service stack, simpler than Nextcloud or Wire but
+heavier than Mattermost.
+
+*License.* The repository is Apache-2.0:
+link:https://github.com/zulip/zulip/blob/main/LICENSE[Zulip licence].
+Permissive and compatible with CppWiki; no commercial edition gate was seen.
+
+*Risks.* The thread model differs (topics), there are no native voice messages
+and no in-product LiveKit calls. A native client would implement REST + long-poll
+without an official SDK. The web UI is not published as a component library.
+Zulip is a credible text-chat backend, but it matches CppWiki's voice/call
+requirements worse than Mattermost or Matrix.
+
+=== Stoat (formerly Revolt)
+
+*API/SDK.* Stoat provides a REST API and a WebSocket event service (Bonfire)
+with an OpenAPI reference:
+link:https://developers.stoat.chat/developers/events/establishing/[Stoat events],
+link:https://developers.stoat.chat/api-reference[API reference].
+The backend is Rust; available SDKs are predominantly Rust/Python/JavaScript; no
+official C++/Qt SDK was found.
+
+*SSO.* No OIDC/SSO configuration was found in the published server config or
+docs; the sample configuration has no OIDC provider section:
+link:https://github.com/stoatchat/stoatchat/blob/main/crates/core/config/Revolt.toml[Revolt.toml].
+Absence of OIDC is therefore *unverified as an explicit policy*, but no supported
+configuration was found. The FAQ requires third-party instances to provide
+attribution and forbids presenting them as stoat.chat:
+link:https://github.com/stoatchat/stoatchat/blob/main/docs/docs/faq.md[Stoat FAQ].
+
+*Calls/audio.* Stoat uses LiveKit for voice and video channels; the sample
+config has `[api.livekit]` and voice-call limits, and the self-host guide opens
+LiveKit's TCP/UDP ports:
+link:https://github.com/stoatchat/self-hosted[Stoat self-hosted],
+link:https://github.com/stoatchat/stoatchat/blob/main/crates/core/config/Revolt.toml[Revolt.toml].
+There are no native voice messages: a voice-message pull request was open as of
+2026-11-30: link:https://github.com/stoatchat/stoatchat/pull/1164[voice messages PR].
+Threads are not provided; a request for threads/subrooms was closed as not
+planned: link:https://github.com/stoatchat/stoatchat/issues/1189[threads request].
+
+*Deployment.* Self-hosting runs the backend, web frontend, file server, image
+proxy, MongoDB, Redis/KeyDB, RabbitMQ, S3/MinIO (migrated to "silo"), LiveKit,
+and Caddy; the guide starts at 2 vCPU / 2 GB:
+link:https://github.com/stoatchat/self-hosted[Stoat self-hosted].
+Most official clients do not support self-hosted instances; the web client/PWA
+is recommended.
+
+*License.* The backend is AGPL-3.0:
+link:https://github.com/stoatchat/stoatchat/blob/main/LICENSE[Stoat repository LICENSE].
+The FAQ states attribution and source-publication obligations for modified
+instances, plus brand restrictions.
+
+*Risks.* No OIDC/SSO, no threads, no native voice messages, no federation
+(link:https://github.com/stoatchat/stoatchat/blob/main/docs/docs/faq.md[Stoat FAQ]),
+and limited official client support for self-hosting. It is a community/product
+chat platform, not a drop-in enterprise replacement. Its LiveKit use is the only
+strong overlap with CppWiki.
+
+=== Twake Chat
+
+*API/SDK.* Twake Chat is a Matrix client, not a chat server. The client is
+Flutter/Dart and is based on Matrix; servers are Matrix homeservers, with a
+separate Linagora identity/Twake server whose environment includes `OIDC_ISSUER`:
+link:https://github.com/linagora/twake-on-matrix[Twake Chat client],
+link:https://github.com/linagora/ToM-server[ToM server].
+The client lists voice messages, files, E2EE, spaces, and Matrix compatibility:
+link:https://github.com/linagora/twake-on-matrix[Twake Chat README].
+No C++/Qt SDK is provided.
+
+*SSO.* Authentication is handled by the Matrix/Twake identity layer, which
+takes an OIDC issuer; this is not an independent Authentik integration path.
+The exact user-facing SSO behaviour is *unverified* in the sources reviewed.
+
+*Calls/audio.* Twake Chat is a Matrix client and shares Matrix room/media
+handling; call support was not evaluated and would depend on the Matrix
+implementation used (unverified).
+
+*Deployment.* Choosing Twake means choosing Matrix plus the Twake identity
+server and UI stack; it does not replace the Matrix server decision. The client
+build targets Flutter/Linux/Android/iOS, not Qt:
+link:https://github.com/linagora/twake-on-matrix[Twake Chat client].
+
+*License.* The client is AGPL-3.0:
+link:https://github.com/linagora/twake-on-matrix/blob/main/LICENSE[Twake Chat licence].
+Consistent with CppWiki, but the Flutter implementation cannot be reused as a
+Qt Widgets/`QWebEngineView` component.
+
+*Risks.* Not a server, not a Qt/C++ SDK, not a web component; it is only relevant
+as a Matrix ecosystem client/vendor option. A native CppWiki client would not
+gain UI code from it. Treat Twake as "Matrix with a Linagora client", not as an
+alternative platform.
+
+=== Nextcloud Talk
+
+*API/SDK.* Talk is a Nextcloud app with a documented API and a WebSocket
+signalling layer; the exact protocol is in the Talk API docs and the server's
+signaling backend:
+link:https://nextcloud-talk.readthedocs.io/en/latest/[Talk documentation].
+No official C++/Qt SDK was found. The server exposes OpenAPI descriptions and
+supports bots/webhooks, but these are HTTP/WebSocket interfaces, not native
+widgets.
+
+*SSO.* Nextcloud documented OpenID Connect via the OpenID Connect user backend
+app (`user_oidc`):
+link:https://docs.nextcloud.com/server/latest/admin_manual/configuration_user/user_auth_oidc.html[Nextcloud OpenID Connect integration].
+This is at the Nextcloud server level, so Talk inherits it; no Talk-specific SSO
+edition gate was found.
+
+*Calls/audio.* Small/medium installations use Talk's integrated signalling; for
+scale there is the High-performance Backend, consisting of a signaling server
+and a WebRTC media gateway (Janus):
+link:https://nextcloud-talk.readthedocs.io/en/stable/quick-install/[Talk quick install],
+link:https://nextcloud-talk.readthedocs.io/en/stable/scalability/[Talk scalability].
+This is not LiveKit. Talk supports threads and voice messages as capabilities:
+link:https://nextcloud-talk.readthedocs.io/en/stable/capabilities/[Talk capabilities].
+Files, federated chats, group/private calls, and screen sharing are listed in
+the README: link:https://github.com/nextcloud/spreed[Nextcloud Talk].
+
+*Deployment.* Requires the whole Nextcloud server (PHP, database, web server),
+plus the Talk app; calls at scale need the HPB signaling server, Janus gateway,
+and TURN: link:https://github.com/nextcloud/spreed[Nextcloud Talk],
+link:https://nextcloud-talk.readthedocs.io/en/stable/system-requirements/[Talk system requirements].
+Adopting Nextcloud for chat would add a second platform stack to CppWiki.
+
+*License.* Nextcloud Talk is AGPL-3.0:
+link:https://github.com/nextcloud/spreed/blob/main/COPYING[Nextcloud Talk COPYING].
+Compatible with CppWiki as a separate service.
+
+*Risks.* The operational cost and the PHP/Nextcloud bundle are much larger than
+Mattermost; calls use Janus, not the existing LiveKit stack; there is no native
+C++ SDK; and the web UI is tied to Nextcloud. It is not a better fit on the
+stated criteria despite being free and OIDC-capable.
+
+=== Wire
+
+*API/SDK.* Wire's backend services are separate from the clients. Wire clients
+are native Swift/Kotlin; no C++/Qt SDK was found:
+link:https://support.wire.com/hc/en-us/articles/210037365-Is-Wire-open-source[Is Wire open source?].
+The protocol includes device-level encryption and Wire-specific client and
+backend services; the web client is a page, not a component library.
+
+*SSO.* Wire's self-hosted SSO documentation describes SAML IdP integration and
+on-prem feature-flag configuration; no OIDC integration was found:
+link:https://raw.githubusercontent.com/wireapp/wire-docs/61e10cd92f209754495506de79066f5d44601586/src/understand/single-sign-on/generic-setup.md[Wire SSO setup].
+Authentik could act as a SAML IdP, but this is not the same single OIDC
+configuration CppWiki uses elsewhere.
+
+*Calls/audio.* Wire has its own end-to-end encrypted calling architecture
+(signaling via the Wire messaging platform, media transport and encryption
+handled by Wire services), not LiveKit/Jitsi:
+link:https://docs.wire.com/latest/understand/overview.html[Wire architecture].
+Wire supports audio messages with voice filters:
+link:https://wire.com/en/wire-messaging-all-features[Wire messaging features].
+No thread feature was verified in the reviewed Wire documentation
+(*unverified*).
+
+*Deployment.* A production Wire deployment is designed for Kubernetes and
+requires Cassandra, MinIO, Elasticsearch, RabbitMQ, PostgreSQL, and more; the
+planning guide states a minimum of 15-17 VMs outside Kubernetes:
+link:https://docs.wire.com/latest/how-to/install/planning.html[Wire planning].
+This is far beyond CppWiki's current footprint.
+
+*License.* Wire server is AGPL-3.0; clients are GPL-3.0:
+link:https://github.com/wireapp/wire-server/blob/develop/LICENSE[Wire server licence].
+Licence-compatible, but the operational weight dominates.
+
+*Risks.* Very heavy deployment, SAML-only SSO in the reviewed docs, own calling
+stack (no LiveKit reuse), and no C++/Qt SDK. It is not a realistic replacement for
+Mattermost in this scope.
+
+== Reusable UI/SDK options
+
+No mature, general-purpose Qt/C++ chat widget library was found. The practical
+reuse options are:
+
+[cols="2,2,3,2", options="header"]
+|===
+| Option
+| Licence
+| What it gives CppWiki
+| Constraints
+
+| Mattermost webapp (React)
+| Apache-2.0 (`webapp/`)
+| The complete Mattermost chat UI, including threads/audio/Calls integration, if the native axis is temporarily dropped.
+| Not a component library with a stable contract; iframe embedding is disabled by default and discouraged (clickjacking). Reuses server branding/UX and requires a separate auth flow.
+
+| Rocket.Chat Chat Engine / iframe
+| MIT core; enterprise parts proprietary
+| Documented iframe integration and iframe authentication for embedding a chat surface in an app.
+| Same licensing gates (OIDC/LiveKit premium) and heavier Node/Mongo stack; not Qt-native.
+
+| Matrix Rust SDK + `matrix-sdk-ui`
+| Apache-2.0
+| Full Matrix client logic (sync, rooms, E2EE, UI-oriented APIs) in Rust, with Swift/Kotlin/JS/Node bindings.
+| No C++/Qt binding; would need a C ABI/UniFFI bridge and a new Rust build dependency. Not a Qt Widgets UI.
+
+| libQuotient
+| LGPL-2.1-or-later
+| The only Qt/C++ Matrix SDK found: offscreen Qt library with Matrix sync, rooms, E2EE, QtKeychain integration, call-signalling helpers.
+| Beta; Qt 6.8+/C++23; Rust toolchain + Corrosion; no widgets and no WebRTC media. CppWiki currently targets Qt 6.5+ and C++20, so adoption changes the toolchain baseline.
+
+| Element Web + Element Call
+| AGPL-3.0/GPL-3.0/commercial (Element Web); AGPL-3.0/commercial (Element Call)
+| A complete web chat/call client; Element Call adds standalone/widget/embedded modes and experimental React component use. LiveKit-based calls.
+| React/JS, not Qt; AGPL source obligations for modified web assets; MatrixRTC is still spec work; no native SDK. Better as a WebEngine-hosted call surface than as a Qt component.
+
+| Quaternion / NeoChat
+| GPL-3.0
+| Reference Qt Matrix clients (Quaternion is Qt Widgets, NeoChat is Qt/QML) that could be studied for UX and integration patterns.
+| Applications, not reusable libraries; GPL-3.0 obligations. Not a Mattermost solution.
+
+| Community Mattermost Qt clients
+| Various; not verified
+| Examples of native Qt Mattermost clients exist (link:https://github.com/Diadlo/mattermost-qt[mattermost-qt], link:https://github.com/Ri0n/matterleast[matterleast]).
+| Unofficial, small, not maintained as SDKs; not recommended as a dependency. Absence of an official C++ SDK remains.
+|===
+
+The only ready-made UI that can be dropped into `QWebEngineView` without new
+C++ UI code is a browser client (Mattermost/Rocket.Chat/Element Web etc.). That
+gives speed but loses the native shell, consistent chrome, offline-first
+behaviour, and a single authenticated Qt session. Element Call is the most
+relevant embeddable piece because it is LiveKit-based; Mattermost Calls v2 is
+also LiveKit-based but its integration is inside the Mattermost plugin, not a
+component CppWiki can import into Qt.
+
+== Recommendation
+
+*Keep Mattermost as the chat server and continue the native Qt client over REST
+v4 + WebSocket. Keep LiveKit, transcription, meeting documents, and the prompter
+as the separate call/meeting service.* Mattermost has the smallest deployment
+(single binary + PostgreSQL), a documented REST + WebSocket API, and the only
+existing integration in this repository. It also has a LiveKit-based Calls v2
+path. For the native client, the documented Mattermost OAuth 2.0 public-client +
+PKCE flow (or the existing personal-access-token setup for development) is a
+better foundation than scraping browser cookies.
+
+*Treat Authentik SSO as the decision gate.* "One Authentik login" is not
+available in Mattermost Team Edition (MIT, no SSO since v11). The options are:
+
+* accept Mattermost Entry (free, commercially licensed) with its server-wide
+  caps (10,000 channel messages of history, 40-minute Calls, no compliance/HA,
+  aimed at teams under 50), assuming the caps are acceptable to CppWiki users;
+* buy Professional/Enterprise if the caps or support requirements rule Entry
+  out; or
+* switch server if a free, AGPL-compatible, no-usage-cap Authentik login is a
+  hard requirement.
+
+*If the SSO/usage-cap terms are unacceptable, Matrix/Synapse is the only
+alternative worth a separate spike.* It is the only candidate that combines
+free Authentik OIDC, threads, voice messages, files, and a LiveKit-based call
+path, and it is the only one with a Qt/C++ SDK (libQuotient) plus a
+production-grade Rust SDK. The cost is operationally heavier and technically
+less certain: MatrixRTC/LiveKit calls are still proposal-level, libQuotient is
+beta and needs Qt 6.8+/C++23 plus a Rust toolchain, and there is no official
+C++ binder for the Rust SDK. Rocket.Chat, Zulip, Nextcloud Talk, Wire, Stoat,
+and Twake do not beat Mattermost on the combined criteria: they either charge
+for OIDC/LiveKit, omit voice messages or integrated calls, require a larger
+stack, or have no viable native path.
+
+*Do not embed a web client as the primary chat UI.* If a stopgap is needed,
+embedding the Mattermost web app (or a dedicated call page) in a separate
+`QWebEngineView` is faster than writing every UI feature, and Element Call is
+the cleanest web surface if Matrix is chosen. But it forfeits the native shell,
+single-session auth, and offline-first behaviour. Mattermost's official
+guidance recommends launching Mattermost from a link/button in a new window or
+tab, with optional SSO, and warns that iframe embedding is disabled by default
+and carries clickjacking risk. Treat any web embedding as an interim or fallback
+mode, not the product architecture.
+
+*Do not prematurely abstract across providers.* The current "one server API"
+approach is right: implement the chat surface over Mattermost REST v4 +
+WebSocket, keep the transport behind CppWiki-owned interfaces, and avoid
+building a generic multi-backend messenger layer. A matrix-rust-sdk or
+libQuotient adapter is a large, distinct project; defer it until a Matrix
+decision is made.
+
+Suggested next steps (not part of this note):
+
+. Verify Mattermost Entry terms, limits, and redistribution/trademark constraints
+  with the product owner and legal; decide Entry vs paid before building SSO.
+. Spike native auth: Mattermost OAuth 2.0 public client + PKCE from
+  `QWebEngineView`/system browser, Authentik OIDC, token storage, expiry, and
+  the no-refresh-token limitation.
+. Spike chat features against the PoC: threads, files, voice-message recording
+  and playback, offline cache, and token refresh.
+. Decide whether Calls v2 LiveKit should be integrated at all or whether
+  CppWiki's LiveKit meeting service remains the only call surface. If integrated,
+  investigate how a third-party native client obtains LiveKit room credentials;
+  no documented contract was found.
+. Optionally timebox a Matrix spike (Synapse + Authentik + LiveKit + Element
+  Call, and libQuotient or a Rust FFI bridge) before any switch.
+
+== Open questions
+
+. Is free Authentik SSO a hard requirement? If yes, is Mattermost Entry's
+  10,000-message history/40-minute Calls cap acceptable, or must the project buy
+  a Professional/Enterprise licence? (Entry is free commercial software, not an
+  open-source edition.)
+. Must users authenticate only through Authentik, or is a redirect to Authentik
+  plus a Mattermost/Matrix session acceptable? How should the desktop client
+  store and renew the server token (Mattermost public clients have no refresh
+  tokens; Matrix SSO login tokens are short-lived)?
+. Should CppWiki use Mattermost Calls v2 (LiveKit) for chat-originated calls, or
+  keep its own LiveKit + prompter service and only link to it? If the former, how
+  would a third-party native client join a Mattermost-provisioned LiveKit room,
+  and is the 40-minute Entry limit acceptable?
+. How important are voice messages, and what is the minimum viable behaviour
+  (record/upload audio attachments with waveform vs a first-class message type)?
+  Matters for Mattermost (no native type) and Matrix (client-native via MSC3245).
+. What does "threads" mean for CppWiki users: Slack-style reply threads,
+  Mattermost threads, or Zulip-style topics? This changes the ranking.
+. Is offline-first chat required (local history/search, queued sends) and does it
+  need to interoperate with web/mobile Mattermost under the same account?
+. For a Matrix evaluation: is federation needed, or a single homeserver? Can
+  CppWiki accept Qt 6.8+/C++23 and a Rust build chain for libQuotient, or should
+  the Rust SDK be wrapped behind a C ABI? Which Authentik→Synapse flow (direct
+  OIDC, MAS, or SAML) is supported long-term?
+. For web embedding: would a `QWebEngineView` chat surface be acceptable UX and
+  security-wise (cookie/token storage, SSO popups, clickjacking, data residency),
+  and who handles AGPL source offers for modified Element Web/Element Call or
+  Mattermost commercial terms?
+. Who operates chat (CppWiki team vs customers), and what are the backup,
+  upgrade, monitoring, and data-retention obligations for the chosen stack?
+
+== Sources
+
+All URLs were checked on 2026-12-19.
+
+=== Mattermost
+
+* link:https://docs.mattermost.com/product-overview/editions-and-offerings[Editions and Offerings]
+* link:https://docs.mattermost.com/product-overview/plans[Mattermost Plans]
+* link:https://forum.mattermost.com/t/mattermost-v11-changes-in-free-offerings/25126[Mattermost v11 changes in free offerings]
+* link:https://docs.mattermost.com/administration-guide/onboard/sso-openidconnect[OpenID Connect Single Sign-On]
+* link:https://docs.mattermost.com/end-user-guide/collaborate/make-calls[Make calls]
+* link:https://docs.mattermost.com/deployment-guide/calls/calls-deployment-guide[Calls Deployment Guide]
+* link:https://mattermost.com/blog/mattermost-v12-2-calls-that-follow-your-operators-onto-mobile/[Mattermost v12.2: Calls]
+* link:https://github.com/mattermost/mattermost-plugin-calls[Mattermost Calls plugin repository]
+* link:https://github.com/mattermost/mattermost-plugin-calls/releases[Calls plugin releases]
+* link:https://docs.mattermost.com/api/reference/mattermost-api[Mattermost API]
+* link:https://docs.mattermost.com/api/reference/connect-web-socket[Open a WebSocket connection]
+* link:https://docs.mattermost.com/developers/integrate/apps/authentication/oauth2[Use OAuth2.0 with Mattermost]
+* link:https://docs.mattermost.com/end-user-guide/collaborate/organize-conversations[Organize conversations using threaded discussions]
+* link:https://docs.mattermost.com/end-user-guide/collaborate/share-files-in-messages[Share files in messages]
+* link:https://github.com/streamer45/mattermost-plugin-voice[Mattermost Voice Plugin]
+* link:https://forum.mattermost.com/t/native-voice-messages-support-on-web-and-mobile/26069[Native voice messages request]
+* link:https://docs.mattermost.com/developers/integrate/customization/embedding[Embed Mattermost]
+* link:https://github.com/mattermost/mattermost/blob/master/LICENSE.txt[Mattermost licensing]
+* link:https://github.com/mattermost/mattermost-plugin-calls/blob/main/server/enterprise/LICENSE[Calls enterprise licence]
+
+=== Rocket.Chat
+
+* link:https://docs.rocket.chat/apidocs/rocketchat-api[Rocket.Chat API]
+* link:https://docs.rocket.chat/apidocs/realtimeapi[Realtime API]
+* link:https://docs.rocket.chat/apidocs/messaging-api[Messaging API]
+* link:https://docs.rocket.chat/v1/docs/threads[Threads]
+* link:https://docs.rocket.chat/docs/openid-connect[OpenID Connect]
+* link:https://docs.rocket.chat/docs/saml[SAML]
+* link:https://rocket.chat/plans[Rocket.Chat plans]
+* link:https://docs.rocket.chat/docs/livekit[LiveKit]
+* link:https://docs.rocket.chat/docs/conference-call-admin-guide[Conference call admin guide]
+* link:https://docs.rocket.chat/docs/messages[Messaging]
+* link:https://docs.rocket.chat/docs/system-requirements[System requirements]
+* link:https://docs.rocket.chat/docs/chat-engine[Chat Engine]
+* link:https://docs.rocket.chat/docs/configuring-iframe-auth[Configuring iframe authentication]
+* link:https://github.com/RocketChat/Rocket.Chat/blob/develop/LICENSE[Rocket.Chat LICENSE]
+* link:https://github.com/RocketChat/Rocket.Chat/blob/develop/apps/meteor/ee/LICENSE[Rocket.Chat EE licence]
+
+=== Matrix
+
+* link:https://spec.matrix.org/latest/client-server-api/[Matrix Client-Server API]
+* link:https://element-hq.github.io/synapse/latest/openid.html[Synapse OpenID Connect]
+* link:https://element-hq.github.io/synapse/latest/setup/installation.html[Synapse installation]
+* link:https://github.com/element-hq/synapse/blob/develop/LICENSE-AGPL-3.0[Synapse licence]
+* link:https://github.com/element-hq/dendrite/blob/main/README.md[Dendrite README]
+* link:https://github.com/matrix-org/matrix-rust-sdk[Matrix Rust SDK]
+* link:https://github.com/matrix-org/matrix-rust-sdk/blob/main/bindings/README.md[Matrix Rust SDK bindings]
+* link:https://github.com/quotient-im/libQuotient[libQuotient]
+* link:https://github.com/quotient-im/libQuotient/blob/dev/COPYING[libQuotient licence]
+* link:https://github.com/quotient-im/Quaternion[Quaternion]
+* link:https://github.com/element-hq/element-web#copyright--license[Element Web licence]
+* link:https://github.com/element-hq/element-call[Element Call]
+* link:https://element.io/blog/introducing-voice-messages-and-so-much-more/[Element voice messages]
+* link:https://github.com/element-hq/element-web[Element Web repository]
+
+=== Zulip
+
+* link:https://zulip.com/api/[Zulip API]
+* link:https://zulip.com/api/get-events[Get events]
+* link:https://zulip.com/api/client-libraries[Client libraries]
+* link:https://zulip.readthedocs.io/en/stable/production/authentication-methods.html[Authentication methods]
+* link:https://zulip.readthedocs.io/en/stable/production/video-calls.html[Video call providers]
+* link:https://zulip.com/help/start-a-call[Start a call]
+* link:https://zulip.readthedocs.io/en/stable/overview/architecture-overview.html[Architecture overview]
+* link:https://github.com/zulip/zulip/blob/main/LICENSE[Zulip licence]
+* link:https://github.com/zulip/zulip/issues/10643[Zulip voice-message issue]
+* link:https://github.com/zulip/zulip/pull/39660[Zulip voice-message PR]
+
+=== Stoat, Twake, Nextcloud Talk, Wire
+
+* link:https://github.com/stoatchat/stoatchat[Stoat repository]
+* link:https://github.com/stoatchat/stoatchat/blob/main/LICENSE[Stoat backend licence]
+* link:https://github.com/stoatchat/stoatchat/blob/main/docs/docs/faq.md[Stoat FAQ]
+* link:https://github.com/stoatchat/self-hosted[Stoat self-hosted]
+* link:https://github.com/stoatchat/stoatchat/blob/main/crates/core/config/Revolt.toml[Stoat sample configuration]
+* link:https://developers.stoat.chat/api-reference[Stoat API reference]
+* link:https://developers.stoat.chat/developers/events/establishing/[Stoat events]
+* link:https://github.com/stoatchat/stoatchat/pull/1164[Stoat voice messages PR]
+* link:https://github.com/stoatchat/stoatchat/issues/1189[Stoat threads request]
+* link:https://github.com/stoatchat/stoat.chat/blob/main/src/content/blog/long-live-stoat.md[Revolt becomes Stoat]
+* link:https://github.com/linagora/twake-on-matrix[Twake Chat client]
+* link:https://github.com/linagora/twake-on-matrix/blob/main/LICENSE[Twake Chat licence]
+* link:https://github.com/linagora/ToM-server[Twake/ToM identity server]
+* link:https://github.com/nextcloud/spreed[Nextcloud Talk]
+* link:https://github.com/nextcloud/spreed/blob/main/COPYING[Nextcloud Talk COPYING]
+* link:https://nextcloud-talk.readthedocs.io/en/stable/capabilities/[Talk capabilities]
+* link:https://nextcloud-talk.readthedocs.io/en/stable/quick-install/[Talk quick install]
+* link:https://nextcloud-talk.readthedocs.io/en/stable/scalability/[Talk scalability]
+* link:https://nextcloud-talk.readthedocs.io/en/stable/system-requirements/[Talk system requirements]
+* link:https://docs.nextcloud.com/server/latest/admin_manual/configuration_user/user_auth_oidc.html[Nextcloud OpenID Connect integration]
+* link:https://github.com/wireapp/wire-server/blob/develop/LICENSE[Wire server licence]
+* link:https://docs.wire.com/latest/how-to/install/planning.html[Wire planning]
+* link:https://docs.wire.com/latest/understand/overview.html[Wire architecture]
+* link:https://raw.githubusercontent.com/wireapp/wire-docs/61e10cd92f209754495506de79066f5d44601586/src/understand/single-sign-on/generic-setup.md[Wire SSO setup]
+* link:https://support.wire.com/hc/en-us/articles/210037365-Is-Wire-open-source[Is Wire open source?]
+* link:https://wire.com/en/wire-messaging-all-features[Wire messaging features]
