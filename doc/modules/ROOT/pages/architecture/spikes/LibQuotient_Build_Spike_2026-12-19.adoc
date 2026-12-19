@@ -186,8 +186,8 @@ packages installed by its apt step. It builds the dependency chain, configures t
 off), builds `cppwiki_app` and `cppwiki_backend_matrix_token_tests`, verifies the app links
 against `libQuotientQt6`, runs the wire-contract test and smoke-starts the app offscreen.
 The workflow's Qt module set matches `package-release.yml`:
-`qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport`, plus the base Qt
-modules (including Sql, Test and Qml). The apt step includes `libsecret-1-dev`,
+`qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport qtwebsockets`, plus the
+base Qt modules (including Sql, Test and Qml). The apt step includes `libsecret-1-dev`,
 `libsqlite3-dev`, `libssl-dev` and the WebEngine runtime libraries.
 
 The dependency prefix is cached keyed by the script contents and Qt version, so the Rust

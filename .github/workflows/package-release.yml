@@ -43,7 +43,7 @@ env:
   # against it, so linuxdeploy-plugin-qt (which bundles every plugin it finds) fails with
   # "Could not find dependency: libQt6SerialPort.so.6" unless it's installed too, even though
   # the app itself never uses serial ports.
-  CPPWIKI_QT_MODULES: "qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport"
+  CPPWIKI_QT_MODULES: "qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport qtwebsockets"
 
 jobs:
   package-linux:
