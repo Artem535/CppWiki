@@ -44,10 +44,22 @@ auto TestRejectsIncompleteResult() -> void {
           "a result without an access token must be rejected");
 }
 
+auto TestRejectsResultWithoutSessionId() -> void {
+  const QJsonObject result{
+      {QStringLiteral("homeserverUrl"), QStringLiteral("https://matrix.example.test")},
+      {QStringLiteral("userId"), QStringLiteral("@alice:example.test")},
+      {QStringLiteral("deviceId"), QStringLiteral("cppwiki-device-1")},
+      {QStringLiteral("accessToken"), QStringLiteral("dummy")},
+  };
+  Require(!cppwiki::backend::ParseMatrixTokenResult(result).has_value(),
+          "a result without a sessionId must be rejected so the session can be revoked");
+}
+
 }  // namespace
 
 auto main() -> int {
   TestParsesSessionId();
   TestRejectsIncompleteResult();
+  TestRejectsResultWithoutSessionId();
   return EXIT_SUCCESS;
 }

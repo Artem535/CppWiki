@@ -27,7 +27,7 @@ inline auto ParseMatrixTokenResult(const QJsonObject& result) -> std::optional<M
   token.expires_at = result.value(QStringLiteral("expiresAt")).toString();
   token.session_id = result.value(QStringLiteral("sessionId")).toString();
   if (token.homeserver_url.isEmpty() || token.user_id.isEmpty() || token.device_id.isEmpty() ||
-      token.access_token.isEmpty()) {
+      token.access_token.isEmpty() || token.session_id.isEmpty()) {
     return std::nullopt;
   }
   return token;
