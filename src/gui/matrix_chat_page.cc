@@ -4,7 +4,10 @@
 #include <Quotient/events/roommessageevent.h>
 #include <Quotient/room.h>
 #include <Quotient/roommember.h>
+#include <Quotient/settings.h>
+#include <qtkeychain/keychain.h>
 
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -89,6 +92,8 @@ MatrixChatPage::MatrixChatPage(QWidget* parent) : QWidget(parent) {
           [this](QListWidgetItem*, QListWidgetItem*) { OnRoomSelected(); });
   connect(message_edit_, &QLineEdit::returnPressed, this, [this]() { SendMessage(); });
   connect(send_button_, &QPushButton::clicked, this, [this]() { SendMessage(); });
+
+  RestoreSession();
 }
 
 MatrixChatPage::~MatrixChatPage() {
@@ -99,6 +104,41 @@ MatrixChatPage::~MatrixChatPage() {
 
 void MatrixChatPage::SetStatus(const QString& message) {
   status_label_->setText(message);
+}
+
+void MatrixChatPage::RestoreSession() {
+  Quotient::AccountSettingsGroup accounts;
+  const QStringList account_names = accounts.accountNames();
+  if (account_names.isEmpty()) {
+    return;
+  }
+  Quotient::AccountSettings account(account_names.first());
+  const QUrl homeserver = account.homeserver();
+  const QString user_id = account.userId();
+  const QString device_id = account.deviceId();
+  if (homeserver.isEmpty() || user_id.isEmpty() || device_id.isEmpty()) {
+    return;
+  }
+
+  auto* job = new QKeychain::ReadPasswordJob(qAppName(), this);
+  job->setKey(user_id);
+  connect(job, &QKeychain::Job::finished, this, [this, job, homeserver, user_id, device_id]() {
+    if (job->error() != QKeychain::Error::NoError) {
+      return;
+    }
+    const QString access = QString::fromUtf8(job->binaryData());
+    if (access.isEmpty()) {
+      return;
+    }
+    homeserver_edit_->setText(homeserver.toString());
+    user_edit_->setText(user_id);
+    const std::uint64_t generation = ++connection_generation_;
+    SetStatus(QStringLiteral("Restoring Matrix session..."));
+    ResetForConnect();
+    auto* active = CreateConnection(generation);
+    active->assumeIdentity(user_id, device_id, access);
+  });
+  job->start();
 }
 
 void MatrixChatPage::ResetForConnect() {
@@ -134,6 +174,11 @@ auto MatrixChatPage::CreateConnection(std::uint64_t generation) -> Quotient::Con
     }
     SetStatus(QStringLiteral("Connected as %1").arg(active->userId()));
     password_edit_->clear();
+    Quotient::AccountSettings account(active->userId());
+    account.setHomeserver(active->homeserver());
+    account.setDeviceId(active->deviceId());
+    account.setDeviceName(QStringLiteral("CppWiki"));
+    account.setKeepLoggedIn(true);
     active->syncLoop(1000);
   });
   connect(active, &Quotient::Connection::loginError, this,

@@ -35,6 +35,7 @@ class MatrixChatPage final : public QWidget {
  private:
   void Connect();
   void ConnectWithSso();
+  void RestoreSession();
   void ResetForConnect();
   auto CreateConnection(std::uint64_t generation) -> Quotient::Connection*;
   void RefreshRooms();
