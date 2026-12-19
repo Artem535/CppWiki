@@ -36,6 +36,11 @@
 #include "backend/backend_client.h"
 #include "core/constants.h"
 #include "core/qt_string.h"
+#if defined(CPPWIKI_ENABLE_MATRIX)
+#include "gui/matrix_chat_page.h"
+#else
+#include "gui/chat_page.h"
+#endif
 #include "gui/coming_soon_widget.h"
 #include "gui/document_file_exchange.h"
 #include "gui/main_window_helpers.h"
@@ -260,7 +265,7 @@ void MainWindow::ApplyStylesheetToSafeDescendants(AccentColor accent_color) {
         static_cast<QWidget*>(save_state_label_), static_cast<QWidget*>(document_tools_toolbar_),
         static_cast<QWidget*>(backend_refresh_button_), document_status_widget_,
         backend_status_widget_, sync_status_widget_, sync_conflicts_widget_,
-        current_sidebar_widget_, current_content_widget_}) {
+        current_sidebar_widget_, current_content_widget_, chat_page_}) {
     if (target != nullptr) {
       ApplyApplicationStylesheet(target, accent_color);
     }
@@ -288,6 +293,24 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 
 void MainWindow::SetContext(AppContext* context) {
   context_ = context;
+#if defined(CPPWIKI_ENABLE_MATRIX)
+  if (context_ != nullptr && chat_page_ != nullptr) {
+    auto* matrix_page = static_cast<gui::MatrixChatPage*>(chat_page_);
+    matrix_page->SetBackendClient(context_->backend_client);
+    connect(context_->backend_client, &backend::BackendClient::statusChanged, matrix_page,
+            [matrix_page](backend::BackendConnectionState state, const QString&) {
+              if (state == backend::BackendConnectionState::kReachable) {
+                matrix_page->RequestBrokerToken();
+              }
+            });
+    if (context_->auth_session_manager != nullptr) {
+      connect(context_->auth_session_manager, &auth::AuthSessionManager::accessTokenChanged,
+              matrix_page, [matrix_page](const QString& access_token) {
+                matrix_page->HandleAuthTokenChanged(access_token);
+              });
+    }
+  }
+#endif
   if (properties_strip_widget_ != nullptr && context_ != nullptr) {
     properties_strip_widget_->SetRepository(context_->document_repository);
   }
@@ -684,6 +707,12 @@ void MainWindow::BuildUi() {
 
   mode_stack_ = new QStackedWidget(root_widget);
   mode_stack_->addWidget(shell_widget_);
+#if defined(CPPWIKI_ENABLE_MATRIX)
+  chat_page_ = new gui::MatrixChatPage(mode_stack_);
+#else
+  chat_page_ = new gui::ChatPage(mode_stack_);
+#endif
+  mode_stack_->addWidget(chat_page_);
   ai_chat_page_ = new gui::ComingSoonWidget(
       QStringLiteral("AI Chat"),
       QStringLiteral("Coming soon: a conversational surface that can read, search and edit "
@@ -751,6 +780,9 @@ void MainWindow::HandleModeSelected(gui::WorkspaceRailWidget::Mode mode) {
   switch (mode) {
     case gui::WorkspaceRailWidget::Mode::kDocuments:
       mode_stack_->setCurrentWidget(shell_widget_);
+      break;
+    case gui::WorkspaceRailWidget::Mode::kChat:
+      mode_stack_->setCurrentWidget(chat_page_);
       break;
     case gui::WorkspaceRailWidget::Mode::kAiChat:
       mode_stack_->setCurrentWidget(ai_chat_page_);

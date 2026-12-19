@@ -43,6 +43,16 @@ struct AiConfigFile final {
   std::optional<std::uint32_t> timeout_seconds;
 };
 
+struct MatrixConfigFile final {
+  std::optional<bool> enabled;
+  std::optional<std::string> mas_url;
+  std::optional<std::string> admin_client_id;
+  std::optional<std::string> admin_client_secret;
+  std::optional<std::string> homeserver_url;
+  std::optional<std::string> server_name;
+  std::optional<std::uint32_t> token_expires_in_seconds;
+};
+
 struct RuntimeConfigFile final {
   std::optional<std::string> bind_host;
   std::optional<std::uint16_t> port;
@@ -50,12 +60,13 @@ struct RuntimeConfigFile final {
   std::optional<AuthConfigFile> auth;
   std::optional<SyncConfigFile> sync;
   std::optional<AiConfigFile> ai;
+  std::optional<MatrixConfigFile> matrix;
 };
 
 auto Normalize(std::string_view value) -> std::string {
   std::string out(value);
   std::ranges::transform(out, out.begin(),
-                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return out;
 }
 
@@ -102,12 +113,10 @@ auto ReadBoolEnv(std::string_view name) -> std::optional<bool> {
   }
 
   const auto normalized = Normalize(*value);
-  if (normalized == "1" || normalized == "true" || normalized == "yes" ||
-      normalized == "on") {
+  if (normalized == "1" || normalized == "true" || normalized == "yes" || normalized == "on") {
     return true;
   }
-  if (normalized == "0" || normalized == "false" || normalized == "no" ||
-      normalized == "off") {
+  if (normalized == "0" || normalized == "false" || normalized == "no" || normalized == "off") {
     return false;
   }
 
@@ -183,6 +192,29 @@ void ApplyEnvironmentOverrides(RuntimeConfig& cfg) {
   if (auto value = ReadEnv("CPPWIKI_AI_TIMEOUT_SECONDS")) {
     cfg.ai_timeout_seconds = static_cast<std::uint32_t>(std::strtoul(value->c_str(), nullptr, 10));
   }
+
+  if (auto value = ReadBoolEnv("CPPWIKI_MATRIX_ENABLED")) {
+    cfg.matrix_enabled = *value;
+  }
+  if (auto value = ReadEnv("CPPWIKI_MATRIX_MAS_URL")) {
+    cfg.matrix_mas_url = std::move(value);
+  }
+  if (auto value = ReadEnv("CPPWIKI_MATRIX_ADMIN_CLIENT_ID")) {
+    cfg.matrix_admin_client_id = std::move(value);
+  }
+  if (auto value = ReadEnv("CPPWIKI_MATRIX_ADMIN_CLIENT_SECRET")) {
+    cfg.matrix_admin_client_secret = std::move(value);
+  }
+  if (auto value = ReadEnv("CPPWIKI_MATRIX_HOMESERVER_URL")) {
+    cfg.matrix_homeserver_url = std::move(value);
+  }
+  if (auto value = ReadEnv("CPPWIKI_MATRIX_SERVER_NAME")) {
+    cfg.matrix_server_name = std::move(value);
+  }
+  if (auto value = ReadEnv("CPPWIKI_MATRIX_TOKEN_EXPIRES_IN_SECONDS")) {
+    cfg.matrix_token_expires_in_seconds =
+        static_cast<std::uint32_t>(std::strtoul(value->c_str(), nullptr, 10));
+  }
 }
 
 }  // namespace detail
@@ -207,6 +239,13 @@ auto RuntimeConfig::FromDefaults() -> RuntimeConfig {
       .ai_api_key = std::nullopt,
       .ai_model = std::nullopt,
       .ai_timeout_seconds = std::nullopt,
+      .matrix_enabled = false,
+      .matrix_mas_url = std::nullopt,
+      .matrix_admin_client_id = std::nullopt,
+      .matrix_admin_client_secret = std::nullopt,
+      .matrix_homeserver_url = std::nullopt,
+      .matrix_server_name = std::nullopt,
+      .matrix_token_expires_in_seconds = std::nullopt,
       .swagger = false,
   };
 }
@@ -249,8 +288,10 @@ auto RuntimeConfig::FromCli(int argc, char* argv[]) -> RuntimeConfig {
       cfg.sync_gateway_url = file_config.sync->gateway_url;
       cfg.sync_database_name = file_config.sync->database_name;
       cfg.sync_admin_url = file_config.sync->admin_url;
-      cfg.sync_role_channels = file_config.sync->role_channels.value_or(decltype(cfg.sync_role_channels){});
-      cfg.sync_group_channels = file_config.sync->group_channels.value_or(decltype(cfg.sync_group_channels){});
+      cfg.sync_role_channels =
+          file_config.sync->role_channels.value_or(decltype(cfg.sync_role_channels){});
+      cfg.sync_group_channels =
+          file_config.sync->group_channels.value_or(decltype(cfg.sync_group_channels){});
     }
     if (file_config.ai) {
       cfg.ai_enabled = file_config.ai->enabled.value_or(false);
@@ -258,6 +299,15 @@ auto RuntimeConfig::FromCli(int argc, char* argv[]) -> RuntimeConfig {
       cfg.ai_api_key = file_config.ai->api_key;
       cfg.ai_model = file_config.ai->model;
       cfg.ai_timeout_seconds = file_config.ai->timeout_seconds;
+    }
+    if (file_config.matrix) {
+      cfg.matrix_enabled = file_config.matrix->enabled.value_or(false);
+      cfg.matrix_mas_url = file_config.matrix->mas_url;
+      cfg.matrix_admin_client_id = file_config.matrix->admin_client_id;
+      cfg.matrix_admin_client_secret = file_config.matrix->admin_client_secret;
+      cfg.matrix_homeserver_url = file_config.matrix->homeserver_url;
+      cfg.matrix_server_name = file_config.matrix->server_name;
+      cfg.matrix_token_expires_in_seconds = file_config.matrix->token_expires_in_seconds;
     }
   }
 
@@ -288,29 +338,37 @@ auto RuntimeConfig::FromCli(int argc, char* argv[]) -> RuntimeConfig {
 }
 
 auto RuntimeConfig::ToStaticConfigYaml() const -> std::string {
-  return MakeStaticConfigYaml(
-      Host(), Port(), LogLevel(),
-      ServerAuthConfig{
-          .issuer = auth_issuer,
-          .audience = auth_audience,
-          .jwks_url = auth_jwks_url,
-      },
-      ServerSyncConfig{
-          .enabled = sync_enabled,
-          .gateway_url = sync_gateway_url,
-          .database_name = sync_database_name,
-          .admin_url = sync_admin_url,
-          .role_channels = sync_role_channels,
-          .group_channels = sync_group_channels,
-      },
-      ServerAiConfig{
-          .enabled = ai_enabled,
-          .base_url = ai_base_url,
-          .api_key = ai_api_key,
-          .model = ai_model,
-          .timeout_seconds = ai_timeout_seconds,
-      },
-      swagger);
+  return MakeStaticConfigYaml(Host(), Port(), LogLevel(),
+                              ServerAuthConfig{
+                                  .issuer = auth_issuer,
+                                  .audience = auth_audience,
+                                  .jwks_url = auth_jwks_url,
+                              },
+                              ServerSyncConfig{
+                                  .enabled = sync_enabled,
+                                  .gateway_url = sync_gateway_url,
+                                  .database_name = sync_database_name,
+                                  .admin_url = sync_admin_url,
+                                  .role_channels = sync_role_channels,
+                                  .group_channels = sync_group_channels,
+                              },
+                              ServerAiConfig{
+                                  .enabled = ai_enabled,
+                                  .base_url = ai_base_url,
+                                  .api_key = ai_api_key,
+                                  .model = ai_model,
+                                  .timeout_seconds = ai_timeout_seconds,
+                              },
+                              ServerMatrixConfig{
+                                  .enabled = matrix_enabled,
+                                  .mas_url = matrix_mas_url,
+                                  .admin_client_id = matrix_admin_client_id,
+                                  .admin_client_secret = matrix_admin_client_secret,
+                                  .homeserver_url = matrix_homeserver_url,
+                                  .server_name = matrix_server_name,
+                                  .token_expires_in_seconds = matrix_token_expires_in_seconds,
+                              },
+                              swagger);
 }
 
 auto RuntimeConfig::Host() const -> const std::string& {

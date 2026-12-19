@@ -56,6 +56,12 @@ WorkspaceRailWidget::WorkspaceRailWidget(QWidget* parent) : QWidget(parent) {
   documents_action_->setToolTip(QStringLiteral("Documents"));
   action_group_->addAction(documents_action_);
 
+  chat_action_ = new QAction(QIcon(QStringLiteral(":/cppwiki/icons/rail-chat.svg")),
+                             QStringLiteral("Chat"), this);
+  chat_action_->setCheckable(true);
+  chat_action_->setToolTip(QStringLiteral("Chat"));
+  action_group_->addAction(chat_action_);
+
   ai_chat_action_ = new QAction(QIcon(QStringLiteral(":/cppwiki/icons/rail-ai-chat.svg")),
                                 QStringLiteral("AI Chat"), this);
   ai_chat_action_->setCheckable(true);
@@ -69,16 +75,18 @@ WorkspaceRailWidget::WorkspaceRailWidget(QWidget* parent) : QWidget(parent) {
   action_group_->addAction(code_action_);
 
   documents_button_ = MakeRailButton(documents_action_, this);
+  chat_button_ = MakeRailButton(chat_action_, this);
   ai_chat_button_ = MakeRailButton(ai_chat_action_, this);
   code_button_ = MakeRailButton(code_action_, this);
 
   layout->addWidget(documents_button_);
+  layout->addWidget(chat_button_);
   layout->addWidget(ai_chat_button_);
   layout->addWidget(code_button_);
   layout->addStretch(1);
 
-  connect(documents_action_, &QAction::triggered, this,
-          [this]() { SelectMode(Mode::kDocuments); });
+  connect(documents_action_, &QAction::triggered, this, [this]() { SelectMode(Mode::kDocuments); });
+  connect(chat_action_, &QAction::triggered, this, [this]() { SelectMode(Mode::kChat); });
   connect(ai_chat_action_, &QAction::triggered, this, [this]() { SelectMode(Mode::kAiChat); });
   connect(code_action_, &QAction::triggered, this, [this]() { SelectMode(Mode::kCode); });
 }
@@ -88,6 +96,9 @@ void WorkspaceRailWidget::SetCurrentMode(Mode mode) {
   switch (mode) {
     case Mode::kDocuments:
       documents_action_->setChecked(true);
+      break;
+    case Mode::kChat:
+      chat_action_->setChecked(true);
       break;
     case Mode::kAiChat:
       ai_chat_action_->setChecked(true);

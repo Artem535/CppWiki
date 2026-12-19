@@ -26,6 +26,11 @@ option(CPPWIKI_BUILD_ADMIN_CLI "Build the cppwiki-admin ftxui CLI" ON)
 option(CPPWIKI_ENABLE_CLANG_TIDY "Enable clang-tidy when available" OFF)
 option(CPPWIKI_ENABLE_CBLITE_STORAGE "Enable Couchbase Lite storage adapter" OFF)
 option(
+        CPPWIKI_ENABLE_MATRIX
+        "Build the native Matrix chat page with libQuotient (requires an installed QuotientQt6 package)"
+        OFF
+)
+option(
         CPPWIKI_ENABLE_TRANSCRIPTION
         "Build local meeting transcription (sherpa-onnx + GigaAM/Silero models)"
         ON
@@ -98,10 +103,21 @@ if (CPPWIKI_BUILD_ADMIN_CLI)
 endif ()
 
 if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
-    find_package(
-            Qt6 6.5 REQUIRED
-            COMPONENTS Core DBus Gui NetworkAuth Widgets WebChannel WebEngineWidgets Svg Qml Quick QuickWidgets
+    set(CPPWIKI_QT_COMPONENTS
+            Core DBus Gui NetworkAuth Widgets WebChannel WebEngineWidgets Svg Qml Quick QuickWidgets
+            WebSockets
     )
+    set(CPPWIKI_QT_MIN_VERSION 6.5)
+    if (CPPWIKI_ENABLE_MATRIX)
+        # libQuotient 0.10 requires Qt 6.8+; its package also asks for Sql and Test.
+        list(APPEND CPPWIKI_QT_COMPONENTS Sql Test)
+        set(CPPWIKI_QT_MIN_VERSION 6.8)
+    endif ()
+    find_package(Qt6 ${CPPWIKI_QT_MIN_VERSION} REQUIRED COMPONENTS ${CPPWIKI_QT_COMPONENTS})
+    if (CPPWIKI_ENABLE_MATRIX AND Qt6Core_VERSION VERSION_GREATER_EQUAL 6.10)
+        # libQuotient requires Qt Core private headers on Qt 6.10+.
+        find_package(Qt6 REQUIRED COMPONENTS CorePrivate)
+    endif ()
 endif ()
 
 # Meeting call capture/transport service plugin (issue #248): Qt Multimedia capture, LiveKit
@@ -124,6 +140,13 @@ if (CPPWIKI_BUILD_DESKTOP_APP)
     )
     FetchContent_MakeAvailable(qtkeychain)
 
+    if (CPPWIKI_ENABLE_MATRIX)
+        # libQuotient's package calls find_package(Qt6Keychain); the FetchContent build already
+        # provides the qt6keychain target, so point the package lookup at a small shim config
+        # instead of requiring a separately installed QtKeychain.
+        set(Qt6Keychain_DIR "${CMAKE_SOURCE_DIR}/cmake/qtkeychain-shim")
+    endif ()
+
     if (WIN32)
         # windeployqt's own isQtModule() heuristic (qtbase src/tools/windeployqt/main.cpp)
         # treats any DLL name starting with "Qt" + a digit equal to QT_VERSION_MAJOR as a
@@ -135,6 +158,13 @@ if (CPPWIKI_BUILD_DESKTOP_APP)
         # elsewhere still refers to the `qt6keychain` target) to sidestep the collision.
         set_target_properties(qt6keychain PROPERTIES OUTPUT_NAME "cppwiki-qtkeychain")
     endif ()
+endif ()
+
+if (CPPWIKI_ENABLE_MATRIX)
+    # Opt-in native Matrix chat transport. The package and its Rust crypto library are
+    # expected to be installed by the developer/CI; see the libQuotient build spike note.
+    find_package(QuotientQt6 CONFIG REQUIRED)
+    message(STATUS "Matrix chat enabled: using libQuotient at ${QuotientQt6_DIR}")
 endif ()
 
 if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)

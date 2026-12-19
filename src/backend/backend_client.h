@@ -1,13 +1,13 @@
 #ifndef CPPWIKI_SRC_BACKEND_BACKEND_CLIENT_H_
 #define CPPWIKI_SRC_BACKEND_BACKEND_CLIENT_H_
 
-#include <functional>
 #include <QObject>
 #include <QString>
 #include <QStringList>
-
 #include <cstdint>
+#include <functional>
 
+#include "backend/matrix_token_result.h"
 #include "sync/sync_bootstrap.h"
 
 class QNetworkAccessManager;
@@ -34,6 +34,9 @@ struct DocumentAccessState final {
   QString status_text;
 };
 
+using MatrixTokenCallback =
+    std::function<void(bool success, const MatrixTokenResult& result, const QString& message)>;
+
 class BackendClient final : public QObject {
   Q_OBJECT
 
@@ -43,6 +46,10 @@ class BackendClient final : public QObject {
   void ApplySettings(const ProgramSettings& settings);
   void RefreshHealth();
   void SetAccessToken(QString access_token);
+  void RequestMatrixToken(const QString& device_id, MatrixTokenCallback callback);
+  void RevokeMatrixToken(const QString& session_id,
+                         std::function<void(bool success, QString message)> callback);
+  [[nodiscard]] auto HasAccessToken() const -> bool;
   void CreateWorkspace(const QString& workspace_id,
                        std::function<void(bool success, QString message)> callback);
   void OpenDocumentViewSession(const QString& document_id,
@@ -58,7 +65,7 @@ class BackendClient final : public QObject {
   [[nodiscard]] auto StatusText() const -> const QString&;
   [[nodiscard]] auto CurrentSyncBootstrap() const -> const sync::SyncBootstrap&;
 
-signals:
+ signals:
   void statusChanged(cppwiki::backend::BackendConnectionState state, const QString& status_text);
   void syncBootstrapChanged();
   void documentAccessInvalidated(const QString& document_id, const QString& lock_owner,
@@ -101,6 +108,9 @@ signals:
   QNetworkReply* presence_reply_ = nullptr;
   QNetworkReply* sync_bootstrap_reply_ = nullptr;
   QString access_token_;
+  // Last non-empty CppWiki token, used only so a Matrix session can still be revoked while the
+  // sign-out signal has already cleared access_token_.
+  QString last_access_token_;
   QString base_url_;
   QString active_document_id_;
   QString demo_collaboration_user_id_;

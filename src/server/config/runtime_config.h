@@ -1,13 +1,12 @@
 #ifndef CPPWIKI_SRC_SERVER_CONFIG_RUNTIME_CONFIG_H_
 #define CPPWIKI_SRC_SERVER_CONFIG_RUNTIME_CONFIG_H_
 
+#include <CLI/CLI.hpp>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
 #include <vector>
-
-#include <CLI/CLI.hpp>
 
 namespace cppwiki::server::config {
 
@@ -30,6 +29,13 @@ struct RuntimeConfig final {
   std::optional<std::string> ai_api_key;
   std::optional<std::string> ai_model;
   std::optional<std::uint32_t> ai_timeout_seconds;
+  bool matrix_enabled{false};
+  std::optional<std::string> matrix_mas_url;
+  std::optional<std::string> matrix_admin_client_id;
+  std::optional<std::string> matrix_admin_client_secret;
+  std::optional<std::string> matrix_homeserver_url;
+  std::optional<std::string> matrix_server_name;
+  std::optional<std::uint32_t> matrix_token_expires_in_seconds;
   bool swagger{false};
 
   [[nodiscard]] static auto FromDefaults() -> RuntimeConfig;

@@ -1,14 +1,13 @@
 #include "backend/backend_client.h"
 
-#include <QJsonDocument>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QTimer>
 #include <QUrl>
-
 #include <utility>
 
 #include "app/program_settings.h"
@@ -116,8 +115,8 @@ auto DecodeJwtObject(const QString& token) -> QJsonObject {
   return document.isObject() ? document.object() : QJsonObject{};
 }
 
-auto FirstNonEmptyString(const QJsonObject& object,
-                         std::initializer_list<const char*> keys) -> QString {
+auto FirstNonEmptyString(const QJsonObject& object, std::initializer_list<const char*> keys)
+    -> QString {
   for (const char* key : keys) {
     const auto value = object.value(QLatin1StringView(key));
     if (!value.isString()) {
@@ -219,8 +218,8 @@ void BackendClient::RefreshHealth() {
       RefreshSyncBootstrap();
     } else {
       const auto error_text = ReplyErrorText(reply);
-      SetSyncBootstrap(
-          MakeStatusOnlyBootstrap(QStringLiteral("Sync: waiting for backend (%1)").arg(error_text)));
+      SetSyncBootstrap(MakeStatusOnlyBootstrap(
+          QStringLiteral("Sync: waiting for backend (%1)").arg(error_text)));
       SetStatus(BackendConnectionState::kUnavailable,
                 QStringLiteral("Backend: unavailable (%1)").arg(error_text));
     }
@@ -234,9 +233,105 @@ void BackendClient::SetAccessToken(QString access_token) {
   if (access_token_ == access_token) {
     return;
   }
-
+  if (!access_token.isEmpty()) {
+    last_access_token_ = access_token;
+  }
   access_token_ = std::move(access_token);
   RefreshSyncBootstrap();
+}
+void BackendClient::RequestMatrixToken(const QString& device_id, MatrixTokenCallback callback) {
+  if (!enabled_ || base_url_.trimmed().isEmpty()) {
+    callback(false, {}, QStringLiteral("Backend is not configured."));
+    return;
+  }
+  if (access_token_.trimmed().isEmpty()) {
+    callback(false, {}, QStringLiteral("Sign in to CppWiki first."));
+    return;
+  }
+
+  auto* reply =
+      network_manager_->post(MakeRequest(QUrl{ApiUrl(QStringLiteral("/api/v1/chat/matrix-token"))},
+                                         kLockRequestTimeoutMs, access_token_),
+                             QJsonDocument(QJsonObject{{QStringLiteral("deviceId"), device_id}})
+                                 .toJson(QJsonDocument::Compact));
+
+  connect(reply, &QNetworkReply::finished, this, [reply, callback = std::move(callback)]() mutable {
+    const auto error_text = ReplyErrorText(reply);
+    const auto payload = ParseJsonObject(reply);
+    reply->deleteLater();
+
+    const auto error = payload.value(QStringLiteral("error")).toObject();
+    const auto backend_message = error.value(QStringLiteral("message")).toString().trimmed();
+    if (!error_text.isEmpty()) {
+      callback(false, {},
+               backend_message.isEmpty()
+                   ? QStringLiteral("Matrix token request failed: %1").arg(error_text)
+                   : backend_message);
+      return;
+    }
+    if (!payload.value(QStringLiteral("ok")).toBool()) {
+      callback(false, {},
+               backend_message.isEmpty() ? QStringLiteral("Matrix token request was rejected.")
+                                         : backend_message);
+      return;
+    }
+
+    const auto result = EnvelopeResult(payload);
+    const auto token = ParseMatrixTokenResult(result);
+    if (!token) {
+      callback(false, {}, QStringLiteral("Backend returned an incomplete Matrix token response."));
+      return;
+    }
+    callback(true, *token, QString());
+  });
+}
+
+auto BackendClient::HasAccessToken() const -> bool {
+  return !access_token_.trimmed().isEmpty();
+}
+
+void BackendClient::RevokeMatrixToken(const QString& session_id,
+                                      std::function<void(bool success, QString message)> callback) {
+  if (!enabled_ || base_url_.trimmed().isEmpty() || session_id.trimmed().isEmpty()) {
+    callback(false, QStringLiteral("No active CppWiki session is available for Matrix revoke."));
+    return;
+  }
+  const QString bearer = access_token_.trimmed().isEmpty() ? last_access_token_ : access_token_;
+  if (bearer.trimmed().isEmpty()) {
+    callback(false, QStringLiteral("No active CppWiki session is available for Matrix revoke."));
+    return;
+  }
+
+  auto* reply = network_manager_->post(
+      MakeRequest(QUrl{ApiUrl(QStringLiteral("/api/v1/chat/matrix-token/revoke"))},
+                  kLockRequestTimeoutMs, bearer),
+      QJsonDocument(QJsonObject{{QStringLiteral("sessionId"), session_id}})
+          .toJson(QJsonDocument::Compact));
+
+  connect(reply, &QNetworkReply::finished, this, [reply, callback = std::move(callback)]() mutable {
+    const auto error_text = ReplyErrorText(reply);
+    const auto payload = ParseJsonObject(reply);
+    reply->deleteLater();
+
+    const auto backend_message = payload.value(QStringLiteral("error"))
+                                     .toObject()
+                                     .value(QStringLiteral("message"))
+                                     .toString()
+                                     .trimmed();
+    if (!error_text.isEmpty()) {
+      callback(false, backend_message.isEmpty()
+                          ? QStringLiteral("Matrix token revoke failed: %1").arg(error_text)
+                          : backend_message);
+      return;
+    }
+    if (!payload.value(QStringLiteral("ok")).toBool()) {
+      callback(false, backend_message.isEmpty()
+                          ? QStringLiteral("Matrix token revoke was rejected.")
+                          : backend_message);
+      return;
+    }
+    callback(true, QString());
+  });
 }
 
 void BackendClient::CreateWorkspace(const QString& workspace_id,
@@ -261,39 +356,40 @@ void BackendClient::CreateWorkspace(const QString& workspace_id,
       QJsonDocument(QJsonObject{{QStringLiteral("id"), normalized_workspace_id}})
           .toJson(QJsonDocument::Compact));
 
-  connect(reply, &QNetworkReply::finished, this,
-          [this, reply, callback = std::move(callback)]() mutable {
-            const auto error_text = ReplyErrorText(reply);
-            const auto payload = ParseJsonObject(reply);
-            const auto status_code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            reply->deleteLater();
+  connect(
+      reply, &QNetworkReply::finished, this,
+      [this, reply, callback = std::move(callback)]() mutable {
+        const auto error_text = ReplyErrorText(reply);
+        const auto payload = ParseJsonObject(reply);
+        const auto status_code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        reply->deleteLater();
 
-            const auto error = payload.value(QStringLiteral("error")).toObject();
-            const auto backend_message = error.value(QStringLiteral("message")).toString().trimmed();
+        const auto error = payload.value(QStringLiteral("error")).toObject();
+        const auto backend_message = error.value(QStringLiteral("message")).toString().trimmed();
 
-            if (!error_text.isEmpty()) {
-              if (status_code == 401 || status_code == 403) {
-                callback(false, backend_message.isEmpty()
-                                    ? QStringLiteral("Backend rejected the current session.")
-                                    : backend_message);
-                return;
-              }
-              callback(false, backend_message.isEmpty()
-                                  ? QStringLiteral("Create workspace failed: %1").arg(error_text)
-                                  : backend_message);
-              return;
-            }
+        if (!error_text.isEmpty()) {
+          if (status_code == 401 || status_code == 403) {
+            callback(false, backend_message.isEmpty()
+                                ? QStringLiteral("Backend rejected the current session.")
+                                : backend_message);
+            return;
+          }
+          callback(false, backend_message.isEmpty()
+                              ? QStringLiteral("Create workspace failed: %1").arg(error_text)
+                              : backend_message);
+          return;
+        }
 
-            if (!payload.value(QStringLiteral("ok")).toBool()) {
-              callback(false, backend_message.isEmpty()
-                                  ? QStringLiteral("Workspace creation was rejected.")
-                                  : backend_message);
-              return;
-            }
+        if (!payload.value(QStringLiteral("ok")).toBool()) {
+          callback(false, backend_message.isEmpty()
+                              ? QStringLiteral("Workspace creation was rejected.")
+                              : backend_message);
+          return;
+        }
 
-            RefreshSyncBootstrap();
-            callback(true, QStringLiteral("Workspace created."));
-          });
+        RefreshSyncBootstrap();
+        callback(true, QStringLiteral("Workspace created."));
+      });
 }
 
 void BackendClient::OpenDocumentViewSession(const QString& document_id,
@@ -343,12 +439,14 @@ void BackendClient::OpenDocumentViewSession(const QString& document_id,
         .editable = true,
         .local_only = true,
         .lock_owner = {},
-        .status_text = QStringLiteral("Document: authenticated session unavailable, editing locally"),
+        .status_text =
+            QStringLiteral("Document: authenticated session unavailable, editing locally"),
     });
     return;
   }
 
-  auto continue_with_view = [this, document_id, callback = std::move(callback), request_id]() mutable {
+  auto continue_with_view = [this, document_id, callback = std::move(callback),
+                             request_id]() mutable {
     if (request_id != session_request_id_) {
       return;
     }
@@ -419,7 +517,8 @@ void BackendClient::EnterDocumentEditSession(const QString& document_id,
         .editable = true,
         .local_only = true,
         .lock_owner = {},
-        .status_text = QStringLiteral("Document: authenticated session unavailable, editing locally"),
+        .status_text =
+            QStringLiteral("Document: authenticated session unavailable, editing locally"),
     });
     return;
   }
@@ -474,7 +573,8 @@ void BackendClient::ExitDocumentEditSession(const QString& document_id,
     return;
   }
 
-  auto continue_with_view = [this, document_id, callback = std::move(callback), request_id]() mutable {
+  auto continue_with_view = [this, document_id, callback = std::move(callback),
+                             request_id]() mutable {
     if (request_id != session_request_id_) {
       return;
     }
@@ -634,9 +734,8 @@ void BackendClient::RefreshSyncBootstrap() {
     return;
   }
 
-  const auto request =
-      MakeRequest(QUrl{ApiUrl(QStringLiteral("/api/v1/sync/config"))}, kLockRequestTimeoutMs,
-                  access_token_);
+  const auto request = MakeRequest(QUrl{ApiUrl(QStringLiteral("/api/v1/sync/config"))},
+                                   kLockRequestTimeoutMs, access_token_);
   sync_bootstrap_reply_ = network_manager_->get(request);
 
   connect(sync_bootstrap_reply_, &QNetworkReply::finished, this, [this]() {
@@ -664,11 +763,13 @@ void BackendClient::RefreshSyncBootstrap() {
     const auto payload = ParseJsonObject(reply);
     reply->deleteLater();
     if (!payload.value(QStringLiteral("ok")).toBool()) {
-      const auto error_message =
-          payload.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString();
-      SetSyncBootstrap(MakeStatusOnlyBootstrap(
-          error_message.isEmpty() ? QStringLiteral("Sync: bootstrap rejected")
-                                  : MakeSyncBootstrapStatus(error_message)));
+      const auto error_message = payload.value(QStringLiteral("error"))
+                                     .toObject()
+                                     .value(QStringLiteral("message"))
+                                     .toString();
+      SetSyncBootstrap(MakeStatusOnlyBootstrap(error_message.isEmpty()
+                                                   ? QStringLiteral("Sync: bootstrap rejected")
+                                                   : MakeSyncBootstrapStatus(error_message)));
       return;
     }
 
@@ -740,96 +841,100 @@ void BackendClient::AcquireDocumentLock(const QString& document_id,
   if (!owner.isEmpty()) {
     body.insert(QStringLiteral("owner"), owner);
   }
-  session_reply_ = network_manager_->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+  session_reply_ =
+      network_manager_->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
 
-  connect(session_reply_, &QNetworkReply::finished, this,
-          [this, document_id, callback = std::move(callback), request_id]() mutable {
-            if (session_reply_ == nullptr) {
-              return;
-            }
+  connect(
+      session_reply_, &QNetworkReply::finished, this,
+      [this, document_id, callback = std::move(callback), request_id]() mutable {
+        if (session_reply_ == nullptr) {
+          return;
+        }
 
-            auto* reply = session_reply_;
-            session_reply_ = nullptr;
+        auto* reply = session_reply_;
+        session_reply_ = nullptr;
 
-            if (request_id != session_request_id_) {
-              reply->deleteLater();
-              return;
-            }
+        if (request_id != session_request_id_) {
+          reply->deleteLater();
+          return;
+        }
 
-            const auto status_code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            const auto error_text = ReplyErrorText(reply);
-            if (!error_text.isEmpty()) {
-              const bool network_failure = reply->error() != QNetworkReply::NoError;
-              const bool auth_failure = status_code == 401 || status_code == 403;
-              reply->deleteLater();
-              if (network_failure || auth_failure) {
-                CloseDocumentSession();
-                StopPresence();
-                callback(DocumentAccessState{
-                    .editable = true,
-                    .local_only = true,
-                    .lock_owner = {},
-                    .status_text =
-                        auth_failure
-                            ? QStringLiteral("Document: authenticated session unavailable, editing locally")
-                            : QStringLiteral("Document: backend unavailable, editing locally"),
-                });
-                return;
-              }
-              callback(DocumentAccessState{
-                  .editable = false,
-                  .local_only = false,
-                  .lock_owner = {},
-                  .status_text = QStringLiteral("Document: lock request failed (%1)")
-                                     .arg(error_text),
-              });
-              return;
-            }
-
-            const auto payload = ParseJsonObject(reply);
-            reply->deleteLater();
-
-            if (!payload.value(QStringLiteral("ok")).toBool()) {
-              const auto error_message =
-                  payload.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString();
-              callback(DocumentAccessState{
-                  .editable = false,
-                  .local_only = false,
-                  .lock_owner = {},
-                  .status_text = error_message.isEmpty()
-                                     ? QStringLiteral("Document: lock request rejected")
-                                     : QStringLiteral("Document: %1").arg(error_message),
-              });
-              return;
-            }
-
-            const auto result = EnvelopeResult(payload);
-            const bool acquired = result.value(QStringLiteral("acquired")).toBool();
-            const auto owner = result.value(QStringLiteral("owner")).toString();
-
-            if (acquired) {
-              active_document_id_ = document_id;
-              StartHeartbeat();
-              StartPresence(document_id, true);
-              callback(DocumentAccessState{
-                  .editable = true,
-                  .local_only = false,
-                  .lock_owner = owner,
-                  .status_text = QStringLiteral("Document: editing with backend lock"),
-              });
-              return;
-            }
-
-            StartPresence(document_id, false);
+        const auto status_code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const auto error_text = ReplyErrorText(reply);
+        if (!error_text.isEmpty()) {
+          const bool network_failure = reply->error() != QNetworkReply::NoError;
+          const bool auth_failure = status_code == 401 || status_code == 403;
+          reply->deleteLater();
+          if (network_failure || auth_failure) {
+            CloseDocumentSession();
+            StopPresence();
             callback(DocumentAccessState{
-                .editable = false,
-                .local_only = false,
-                .lock_owner = owner,
-                .status_text = owner.trimmed().isEmpty()
-                                   ? QStringLiteral("Document: read-only, lock unavailable")
-                                   : QStringLiteral("Document: read-only, locked by %1").arg(owner),
+                .editable = true,
+                .local_only = true,
+                .lock_owner = {},
+                .status_text =
+                    auth_failure
+                        ? QStringLiteral(
+                              "Document: authenticated session unavailable, editing locally")
+                        : QStringLiteral("Document: backend unavailable, editing locally"),
             });
+            return;
+          }
+          callback(DocumentAccessState{
+              .editable = false,
+              .local_only = false,
+              .lock_owner = {},
+              .status_text = QStringLiteral("Document: lock request failed (%1)").arg(error_text),
           });
+          return;
+        }
+
+        const auto payload = ParseJsonObject(reply);
+        reply->deleteLater();
+
+        if (!payload.value(QStringLiteral("ok")).toBool()) {
+          const auto error_message = payload.value(QStringLiteral("error"))
+                                         .toObject()
+                                         .value(QStringLiteral("message"))
+                                         .toString();
+          callback(DocumentAccessState{
+              .editable = false,
+              .local_only = false,
+              .lock_owner = {},
+              .status_text = error_message.isEmpty()
+                                 ? QStringLiteral("Document: lock request rejected")
+                                 : QStringLiteral("Document: %1").arg(error_message),
+          });
+          return;
+        }
+
+        const auto result = EnvelopeResult(payload);
+        const bool acquired = result.value(QStringLiteral("acquired")).toBool();
+        const auto owner = result.value(QStringLiteral("owner")).toString();
+
+        if (acquired) {
+          active_document_id_ = document_id;
+          StartHeartbeat();
+          StartPresence(document_id, true);
+          callback(DocumentAccessState{
+              .editable = true,
+              .local_only = false,
+              .lock_owner = owner,
+              .status_text = QStringLiteral("Document: editing with backend lock"),
+          });
+          return;
+        }
+
+        StartPresence(document_id, false);
+        callback(DocumentAccessState{
+            .editable = false,
+            .local_only = false,
+            .lock_owner = owner,
+            .status_text = owner.trimmed().isEmpty()
+                               ? QStringLiteral("Document: read-only, lock unavailable")
+                               : QStringLiteral("Document: read-only, locked by %1").arg(owner),
+        });
+      });
 }
 
 void BackendClient::StartHeartbeat() {
@@ -912,8 +1017,10 @@ void BackendClient::SendHeartbeat() {
     if (!payload.value(QStringLiteral("ok")).toBool()) {
       active_document_id_.clear();
       StopHeartbeat();
-      const auto error_message =
-          payload.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString();
+      const auto error_message = payload.value(QStringLiteral("error"))
+                                     .toObject()
+                                     .value(QStringLiteral("message"))
+                                     .toString();
       emit documentAccessInvalidated(
           document_id, QString{},
           error_message.isEmpty() ? QStringLiteral("Document: read-only, lock heartbeat rejected")
@@ -955,7 +1062,8 @@ void BackendClient::SendPresenceHeartbeat() {
   const auto request =
       MakeRequest(QUrl{ApiUrl(QStringLiteral("/api/v1/presence/%1").arg(presence_document_id_))},
                   kPresenceRequestTimeoutMs, access_token_);
-  presence_reply_ = network_manager_->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+  presence_reply_ =
+      network_manager_->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
 
   connect(presence_reply_, &QNetworkReply::finished, this, [this]() {
     if (presence_reply_ == nullptr) {

@@ -161,6 +161,7 @@ qt_add_executable(cppwiki_app
         auth/auth_token_store.h
         backend/backend_client.cc
         backend/backend_client.h
+        backend/matrix_token_result.h
         bridge/editor_bridge.cc
         bridge/editor_bridge.h
         core/constants.h
@@ -183,6 +184,8 @@ qt_add_executable(cppwiki_app
         gui/merge/conflict_merge_model.h
         gui/merge/conflict_merge_resolution.cc
         gui/merge/conflict_merge_resolution.h
+        gui/chat_page.cc
+        gui/chat_page.h
         gui/coming_soon_widget.cc
         gui/coming_soon_widget.h
         gui/document_context_menu.cc
@@ -282,6 +285,16 @@ target_link_libraries(cppwiki_app
         cppwiki_document_access
 )
 
+if (CPPWIKI_ENABLE_MATRIX)
+    target_sources(cppwiki_app
+            PRIVATE
+            gui/matrix_chat_page.cc
+            gui/matrix_chat_page.h
+    )
+    target_compile_definitions(cppwiki_app PRIVATE CPPWIKI_ENABLE_MATRIX=1)
+    target_link_libraries(cppwiki_app PRIVATE QuotientQt6)
+endif ()
+
 qt_add_resources(cppwiki_app cppwiki_qml_resources
         PREFIX "/cppwiki"
         FILES
@@ -293,6 +306,7 @@ qt_add_resources(cppwiki_app cppwiki_icon_resources
         BASE gui/assets/icons
         FILES
         gui/assets/icons/rail-documents.svg
+        gui/assets/icons/rail-chat.svg
         gui/assets/icons/rail-ai-chat.svg
         gui/assets/icons/rail-code.svg
         gui/assets/icons/document-wiki-page.svg
@@ -621,6 +635,8 @@ if (CPPWIKI_BUILD_SERVER)
             server/assets/swagger_ui_page.h
             server/components/ai_config_component.cc
             server/components/ai_config_component.h
+            server/components/matrix_config_component.cc
+            server/components/matrix_config_component.h
             server/components/cppwiki_server_component.cc
             server/components/cppwiki_server_component.h
             server/components/sync_bootstrap_component.cc
@@ -639,6 +655,8 @@ if (CPPWIKI_BUILD_SERVER)
             server/handlers/options_handler.h
             server/handlers/lock_handler.cc
             server/handlers/lock_handler.h
+            server/handlers/matrix_token_handler.cc
+            server/handlers/matrix_token_handler.h
             server/handlers/presence_handler.cc
             server/handlers/presence_handler.h
             server/handlers/sync_config_handler.cc
@@ -655,6 +673,9 @@ if (CPPWIKI_BUILD_SERVER)
             server/middleware/logging_middleware.h
             server/service/ai_chat_service.cc
             server/service/ai_chat_service.h
+            server/service/matrix_token_service.cc
+            server/service/matrix_token_service.h
+            server/service/http_status.h
             server/service/lock_service.cc
             server/service/lock_service.h
             server/service/presence_service.cc
@@ -668,6 +689,7 @@ if (CPPWIKI_BUILD_SERVER)
             server/dto/response_envelope.h
             server/dto/health_response.cc
             server/dto/health_response.h
+            server/dto/matrix_token_response.h
             server/dto/lock_response.cc
             server/dto/lock_response.h
             server/dto/presence_response.cc
@@ -724,6 +746,18 @@ endif ()
 # Meeting summary and live-prompter pipelines (issue #250), ported from Sessio.
 if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     add_subdirectory(prompter)
+endif ()
+
+# Mattermost native client PoC (issue #278): REST v4 + WebSocket transport for the
+# Rocket.Chat-like chat direction; the desktop app links it for the Chat rail mode.
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(mattermost)
+    if (CPPWIKI_BUILD_DESKTOP_APP)
+        target_link_libraries(cppwiki_app
+                PRIVATE
+                cppwiki_mattermost
+        )
+    endif ()
 endif ()
 
 # Meeting document persistence (issue #249): call/transcript events -> a synced meeting document.

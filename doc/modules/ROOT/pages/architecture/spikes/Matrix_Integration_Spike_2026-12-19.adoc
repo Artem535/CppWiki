@@ -1,0 +1,507 @@
+= Matrix Integration Spike for CppWiki
+:revdate: 2026-12-19
+:status: Research note
+
+== Purpose
+
+The user has confirmed that a single Authentik identity layer is mandatory and
+is considering Matrix/Synapse instead of Mattermost because Mattermost Team
+Edition has no SSO and Mattermost Entry is a limited commercial edition. This
+note is the focused, timeboxed integration spike for that decision: current
+Authentik-to-Synapse login, the native Qt/C++ client path, calls, feature gaps,
+minimal deployment, and a first implementation slice with go/no-go criteria.
+CppWiki's existing call stack (native LiveKit transport, sherpa-onnx
+transcription, meeting documents, live prompter) is treated as an asset to keep.
+
+All facts were checked against primary sources on 2026-12-19. Matrix changed in
+December 2026 (v1.20 shipped MatrixRTC core on 2026-12-17), and authentication
+and calling components are still changing; re-check versions before adoption.
+Items marked *unverified* were not confirmed from a primary source; absence
+statements ("no C++ binding found") describe the official sources reviewed, not
+an exhaustive search. Proposed implementation timebox: 10 working days
+(<<First implementation slice and go/no-go>>). This note does not commit
+CppWiki to stop using Mattermost.
+
+== Authentik to Matrix authentication
+
+Two routes are supported. Both use Authentik as the upstream identity provider,
+but differ in which component owns Matrix accounts and sessions.
+
+=== Route A: Synapse direct OIDC (legacy path)
+
+Synapse can authenticate against an OIDC provider directly. Its documentation
+has an Authentik example (confidential client, RSA signing keys, redirect URI
+`https://<synapse>/_synapse/client/oidc/callback`, and a user-mapping provider):
+link:https://element-hq.github.io/synapse/latest/openid.html[Synapse OpenID Connect].
+The old singular `oidc_config` setting is deprecated in favour of
+`oidc_providers`:
+link:https://element-hq.github.io/synapse/latest/usage/configuration/config_documentation.html[Synapse configuration].
+The `oidc_providers` list is still documented in the current release, so this
+route works and has not been removed. However, Element calls it "legacy
+authentication" and says legacy authentication should only be used if there is a
+specific requirement; MAS is recommended going forward:
+link:https://docs.element.io/latest/element-server-suite-pro/migration/MAS/[Element MAS migration guide].
+Element also states that Element X "requires a MAS-enabled backend for production
+use":
+link:https://element.io/blog/element-x-is-now-available-with-lts-ess-24-10/[Element X with ESS 24.10].
+The route has the smallest footprint (Synapse plus its database, no extra auth
+service) and satisfies a literal "only Authentik credentials" requirement.
+Treat it as a fallback, not the forward path.
+
+=== Route B: MAS with Authentik upstream (recommended for a new deployment)
+
+Matrix Authentication Service (MAS) is Element's OAuth 2.0/OpenID Connect
+authentication and user-management service for Matrix (MSC3861). Synapse
+delegates authentication to it:
+link:https://element-hq.github.io/matrix-authentication-service/setup/index.html[MAS planning],
+link:https://element-hq.github.io/matrix-authentication-service/setup/homeserver.html[MAS homeserver configuration].
+Synapse's MAS integration is stable and requires MAS 0.20.0 or later:
+link:https://element-hq.github.io/synapse/latest/upgrade.html[Synapse upgrade notes].
+Synapse registration and user management move to MAS; the Synapse shared-secret
+registration API is disabled when MAS is enabled:
+link:https://element-hq.github.io/synapse/latest/admin_api/register_api.html[Synapse registration API].
+
+MAS supports Authentik as an upstream OIDC provider and documents an Authentik
+sample. Authentik needs a confidential OAuth2/OpenID provider with redirect URI
+`https://<auth-service-domain>/upstream/callback/<id>`; MAS maps
+`preferred_username`, `name`, and `email` into the Matrix account:
+link:https://element-hq.github.io/matrix-authentication-service/setup/sso.html[MAS upstream SSO].
+MAS does not support SAML or LDAP directly; Authentik's OIDC provider avoids
+that limitation:
+link:https://element-hq.github.io/matrix-authentication-service/setup/sso.html[MAS upstream SSO].
+If only one upstream provider is configured and local passwords are disabled,
+MAS automatically starts that provider's authorization flow instead of showing a
+password form:
+link:https://element-hq.github.io/matrix-authentication-service/setup/sso.html[MAS upstream SSO].
+That is the configuration for "one Authentik login": disable MAS passwords and
+use only the Authentik provider.
+
+MAS stores Matrix user records and sessions and is the source of truth for
+accounts and access tokens; Synapse only verifies tokens:
+link:https://element-hq.github.io/matrix-authentication-service/setup/index.html[MAS planning].
+There are therefore two auth-related services (Authentik as the human IdP, MAS
+as the Matrix auth service), not two identity providers. If "single Authentik
+identity layer" means one set of credentials and one IdP, MAS satisfies it. If
+it means no additional authentication service, MAS does not; resolve that
+distinction before implementation. Matrix always needs Matrix accounts: direct
+Synapse OIDC creates Synapse users, MAS creates MAS accounts.
+
+Current versions at the time of this note: Synapse 1.167.1 and MAS 1.31.1
+(both released 2026-12-17):
+link:https://github.com/element-hq/synapse/releases[Synapse releases],
+link:https://github.com/element-hq/matrix-authentication-service/releases[MAS releases].
+MAS requires Synapse 1.136.0 or later:
+link:https://element-hq.github.io/matrix-authentication-service/setup/homeserver.html[MAS homeserver configuration].
+
+=== MAS deployment mechanics and Element Web
+
+MAS needs its own PostgreSQL database (PostgreSQL 13+ recommended) and a
+dedicated user/database:
+link:https://element-hq.github.io/matrix-authentication-service/setup/database.html[MAS database].
+It is intended to run on its own user-facing auth domain (for example
+`auth.example.com`, separate from `matrix.example.com`):
+link:https://element-hq.github.io/matrix-authentication-service/setup/index.html[MAS planning].
+For compatibility with legacy clients, the reverse proxy must route
+`/_matrix/client/*/login`, `.../logout`, and `.../refresh` to MAS, while the
+rest of `/_matrix` and `/_synapse` traffic goes to Synapse:
+link:https://element-hq.github.io/matrix-authentication-service/setup/reverse-proxy.html[MAS reverse proxy].
+
+Modern clients use MAS's OAuth 2.0 API. A typical session gets a short-lived
+access token (MAS documents about 5 minutes) plus a refresh token; clients can
+be registered statically or through OAuth 2.0 Dynamic Client Registration:
+link:https://element-hq.github.io/matrix-authentication-service/topics/authorization.html[MAS authorization].
+The Matrix Client-Server API defines client registration, authorization
+metadata, and native-client redirect URIs:
+link:https://spec.matrix.org/v1.20/client-server-api/#client-registration[Matrix client registration],
+link:https://spec.matrix.org/v1.20/client-server-api/#get_matrixclientv1auth_metadata[Matrix auth metadata].
+The spec's native flow opens the authorization URL in the user's system browser
+and uses an authorization code with PKCE:
+link:https://spec.matrix.org/v1.20/client-server-api/#client-registration[Matrix client registration].
+A native CppWiki client should use this OAuth 2.0 flow, not the legacy
+`m.login` path; MAS's compatibility layer exists for clients that have not
+migrated:
+link:https://element-hq.github.io/matrix-authentication-service/topics/authorization.html[MAS authorization].
+
+Element Web discovers the provider through `/auth_metadata`; when a valid OIDC
+provider is discovered, the OAuth2 native login flow is the only login option
+and Element Web attempts dynamic client registration:
+link:https://raw.githubusercontent.com/element-hq/element-web/develop/docs/oauth.md[Element Web OAuth2].
+With MAS, browser Element Web therefore logs in through MAS and, in the
+single-provider/passwords-disabled setup, through Authentik. The reverse-proxy
+rules above are still needed for old clients and login/logout/refresh
+compatibility. Without MAS there is no auth metadata and Element Web uses the
+existing Matrix SSO login flow instead:
+link:https://spec.matrix.org/v1.20/client-server-api/[Matrix Client-Server API].
+Element Web is not required for the native client, but is useful as a reference
+client and health check; its licence is AGPL-3.0/GPL-3.0/commercial:
+link:https://github.com/element-hq/element-web#copyright--license[Element Web licence].
+
+== Native Qt/C++ client options
+
+CppWiki is on Qt 6.11 and C++20. There is no official Matrix.org C++ SDK.
+
+[cols="2,3,3", options="header"]
+|===
+| Option
+| State at 2026-12-19
+| Fit for Qt 6.11 / C++20
+
+| libQuotient 0.9.x
+| LGPL-2.1-or-later, beta; latest stable 0.9.6.1 (2026-02-17). Qt 6.4+, a C++20-capable toolchain, libolm 3.2.5+, OpenSSL 3.x, QtKeychain.
+| Fits C++20, but uses deprecated Olm and is the older branch.
+
+| libQuotient 0.10 beta
+| Latest 0.10-beta1 (2026-11-27); Qt 6.8+, reasonably complete C++23, Rust toolchain, Corrosion 0.6.1+, QtKeychain. E2EE now uses matrix-rust-sdk-crypto unconditionally; active development.
+| Qt 6.11 is sufficient, but C++23 changes the toolchain baseline; E2EE is still beta; no UI.
+
+| matrix-rust-sdk
+| 0.21.0 (2026-12-17), Apache-2.0, production ready; crypto, sync, and `matrix-sdk-ui`. Bindings exist for Swift/iOS, UniFFI (Kotlin/Swift/Python/Ruby), JS/Wasm, Node.js; no C++; `matrix-sdk-ffi` is not published yet.
+| Best crypto/offline foundation, but needs a custom C ABI/FFI wrapper or Rust sidecar plus IPC; no Qt integration.
+
+| Direct Client-Server API
+| HTTP JSON API with `/sync` and OAuth 2.0; CppWiki owns auth, sync, room state, media, and local cache.
+| Fits Qt 6.11/C++20 now; no E2EE or off-the-shelf offline store; suitable for the first unencrypted slice.
+|===
+
+Sources: link:https://github.com/quotient-im/libQuotient[libQuotient],
+link:https://github.com/quotient-im/libQuotient/releases/tag/0.9.6.1[0.9.6.1],
+link:https://github.com/quotient-im/libQuotient/releases/tag/0.10-beta1[0.10-beta1],
+link:https://github.com/quotient-im/libQuotient/blob/dev/COPYING[libQuotient licence],
+link:https://github.com/matrix-org/matrix-rust-sdk[Matrix Rust SDK],
+link:https://github.com/matrix-org/matrix-rust-sdk/blob/main/bindings/README.md[bindings],
+link:https://github.com/matrix-org/matrix-rust-sdk/blob/main/bindings/matrix-sdk-ffi/README.md[matrix-sdk-ffi].
+libQuotient 0.10's release notes say the Rust crypto dependency is
+unconditional; the 0.9 notes say E2EE was already beta and libolm is deprecated:
+link:https://github.com/quotient-im/libQuotient/releases/tag/0.10-beta1[libQuotient 0.10-beta1],
+link:https://github.com/quotient-im/libQuotient/releases/tag/0.9.0[libQuotient 0.9.0].
+
+Assessment: matrix-rust-sdk is the stronger long-term crypto/offline choice, but
+its missing C++ binding is a real project cost (C ABI, async bridging, error
+mapping, per-platform packaging). libQuotient 0.10 is the only Qt-native SDK but
+is a C++23/Rust beta branch; libQuotient 0.9 fits C++20 but starts new work on
+deprecated Olm. For a first slice, a narrow direct Client-Server API client is
+lowest risk: no new toolchain, no Rust, no beta SDK, enough to prove login,
+sync, rooms, threads, and files in unencrypted rooms.
+
+Recommendation: implement the first slice with a small C++20 Matrix transport
+over the Client-Server API. Do not adopt libQuotient 0.10 or a custom Rust FFI
+bridge yet. If E2EE or robust offline state becomes required, evaluate
+matrix-rust-sdk behind a C ABI/sidecar (or libQuotient 0.10 only if C++23 is
+acceptable). A direct client must not attempt to implement Olm/Megolm, device
+verification, or key backup from scratch.
+
+== Calls: Element Call, MatrixRTC, and LiveKit
+
+=== Current state
+
+Matrix v1.20, released 2026-12-17, includes MatrixRTC core: the `m.rtc.slot`
+state event, `m.rtc.member` message event, `m.rtc.encryption_key` to-device
+message, and `GET /_matrix/client/v1/rtc/transports`:
+link:https://spec.matrix.org/v1.20/changelog/v1.20/[Matrix v1.20 changelog],
+link:https://matrix.org/blog/2026/12/17/matrix-v1.20-release/[Matrix v1.20 release].
+The LiveKit transport (MSC4195) and call application (MSC4196) were accepted but
+are not in v1.20; Matrix 2.0 is expected in early 2027:
+link:https://matrix.org/blog/2026/12/17/matrix-v1.20-release/[Matrix v1.20 release].
+The signalling core is standard; the LiveKit transport and call application are
+still pending a spec release.
+
+Element Call 0.30.2 (2026-12-17) is built on MatrixRTC with LiveKit; its README
+documents standalone, widget, and experimental React-component modes:
+link:https://github.com/element-hq/element-call[Element Call],
+link:https://github.com/element-hq/element-call/releases[Element Call releases].
+Self-hosting requires a LiveKit SFU and the MatrixRTC authorization service;
+Element Call's guide says a dedicated LiveKit backend is required for each site
+deployment and lists Synapse feature flags and rate limits:
+link:https://github.com/element-hq/element-call/blob/main/docs/self_hosting.md[Element Call self-hosting].
+
+The current stack is: LiveKit SFU with TLS WebSocket/media ports; lk-jwt-service
+(0.11.0), which issues LiveKit tokens through Synapse and runs only as a Matrix
+application service from 0.11.0; Synapse 1.167.0+ with an app-service
+registration and `matrix_rtc` configuration; and optional LiveKit TURN for
+restrictive networks:
+link:https://github.com/element-hq/lk-jwt-service/blob/main/docs/deployment.md[lk-jwt deployment].
+Element's October 2026 announcement says MatrixRTC has landed, Element Call is
+being merged into Element Desktop/Web, and the standalone app at call.element.io
+will eventually be retired. Element Mobile is replacing Element Call with native
+MatrixRTC; signalling is converging on the Rust SDK `matrix-rust-rtc`. At launch,
+ESS Community/other Synapse deployments support around 50 participants and ESS
+Pro around 200; recording, captions, transcription, and SIP are being placed in
+ESS Pro/Element Pro because they conflict with E2EE:
+link:https://element.io/blog/operator-i-need-an-exit-from-big-tech-calls/[Element on MatrixRTC and Element Call].
+
+=== Assessment for CppWiki
+
+CppWiki should *not* integrate Element Call or MatrixRTC in the first slice.
+Keep the existing native LiveKit stack, transcription, meeting documents, and
+prompter, and link to those meetings from Matrix rooms.
+
+* Element Call is a web client with its own MatrixRTC signalling, token
+  authorization, and join flow; adopting it duplicates CppWiki's native call
+  stack rather than reusing capture/transcription/prompter.
+* Element's recording/transcription/captions/SIP features are commercial and
+  explicitly E2EE-undermining server-side operations; they do not replace
+  CppWiki's transcription/prompter design:
+  link:https://element.io/blog/operator-i-need-an-exit-from-big-tech-calls/[Element on MatrixRTC and Element Call].
+* The LiveKit transport/call application are not yet in the spec, and Element
+  Call's standalone/widget positioning is changing. Building on it now creates
+  churn without product gain.
+* Link-out is operationally simple: a room message carries a CppWiki meeting
+  link. The cost is no Matrix-native call presence, ringing, or in-room call
+  thread; CppWiki owns those semantics.
+
+Revisit MatrixRTC only if CppWiki needs first-class interoperability with
+Element/Element X users or wants in-chat presence and call events. At that point
+evaluate `matrix-rust-rtc` (Rust) through an FFI boundary, not a web embed:
+link:https://github.com/element-hq/matrix-rust-rtc[matrix-rust-rtc].
+Whether CppWiki's existing LiveKit deployment can be shared with MatrixRTC rather
+than a dedicated SFU was not verified and needs its own spike.
+
+== Feature parity and gaps
+
+[cols="1,3,3", options="header"]
+|===
+| Area
+| Matrix support
+| CppWiki implication
+
+| Rooms/channels
+| Rooms with join rules, membership, room versions; spaces can group rooms. No Mattermost-style team/team-channel hierarchy.
+| ChatPage's team-then-channel model must become a room list (optionally grouped by spaces).
+
+| DMs
+| DM semantics are client-maintained (`m.direct` account data):
+link:https://spec.matrix.org/v1.20/client-server-api/#direct-messaging[Direct messaging].
+| DM rooms appear in the same room list; creating/opening a DM uses the account-data convention.
+
+| Threads
+| Stable `m.thread` relations and thread endpoints:
+link:https://spec.matrix.org/v1.20/client-server-api/#threading[Threading].
+| Thread reply/read is implementable directly; timeline, aggregation, and read-receipt handling are part of the work.
+
+| Files
+| Media repository with upload/download and authenticated media:
+link:https://spec.matrix.org/v1.20/client-server-api/#content-repository[Content repository].
+| Upload/attachment events are straightforward; thumbnails, authenticated downloads, and caching add work.
+
+| Voice messages
+| No stable voice-message event in v1.20; MSC3245 is still open:
+link:https://github.com/matrix-org/matrix-spec-proposals/pull/3245[MSC3245].
+| Recording and sending audio works, but Element-style voice bubbles require unstable MSC3245 content; defer or accept an audio-file UX.
+
+| OIDC/SSO
+| MAS OAuth 2.0 with Authentik upstream, access and refresh tokens; direct Synapse OIDC remains available but legacy.
+| Native login must implement MAS OAuth; the Authentik token CppWiki already has is not a Matrix token.
+
+| Realtime/sync
+| `GET /sync` long-polling, not a WebSocket API:
+link:https://spec.matrix.org/v1.20/client-server-api/#syncing[Syncing].
+Simplified Sliding Sync is accepted but not in v1.20; Matrix 2.0 is expected in early 2027:
+link:https://matrix.org/blog/2026/12/17/matrix-v1.20-release/[Matrix v1.20 release].
+| Native client needs a sync loop, filters, and a persisted `since` token. Plain `/sync` is reasonable for a small server; startup performance and Sliding Sync are later concerns. Mattermost's QWebSocket is not reused.
+
+| E2EE/verification
+| Spec includes E2EE, device verification, cross-signing, and server-side key backup:
+link:https://spec.matrix.org/v1.20/client-server-api/#end-to-end-encryption[E2EE],
+link:https://spec.matrix.org/v1.20/client-server-api/#server-side-key-backups[Key backup].
+| A direct C++ client cannot read encrypted rooms without implementing/wrapping the crypto stack. Element X uses E2EE by default (link:https://element.io/blog/element-x-is-now-available-with-lts-ess-24-10/[Element X]); plan for unencrypted CppWiki rooms or a crypto SDK. libQuotient 0.10 has a Rust crypto backend but is beta; matrix-rust-sdk is production-grade but needs custom FFI.
+
+| Offline sync/cache
+| Matrix defines sync tokens and server-side history, not a prescribed client store. matrix-rust-sdk provides SQLite session storage in its FFI features; libQuotient has its own cache.
+| CppWiki's offline-first requirement applies to wiki documents today; chat needs a separate cache and gap-recovery policy. Couchbase Lite is not a Matrix-native store; this is new design work.
+
+| Federation
+| Single homeserver can run without federation; Synapse's federation domain whitelist can be empty:
+link:https://element-hq.github.io/synapse/latest/usage/configuration/config_documentation.html[Synapse configuration].
+| Start single-server, non-federated. Enabling it later adds discovery, TLS, and media/federation trust decisions.
+|===
+
+== Deployment footprint
+
+Minimal stack for Matrix chat without MatrixRTC:
+
+* Synapse 1.167.1 with PostgreSQL and a reverse proxy;
+* MAS 1.31.1 with its own PostgreSQL database and a separate user-facing auth
+  domain;
+* reverse-proxy compatibility routes for login/logout/refresh;
+* Authentik as upstream OIDC provider;
+* optionally Element Web as a reference/test client.
+
+That is at least three services (Synapse, MAS, proxy) plus a second database,
+compared with Mattermost's single server binary and PostgreSQL:
+link:https://docs.mattermost.com/product-overview/editions-and-offerings[Mattermost editions].
+The extra services are the price of free Authentik SSO and next-generation
+Matrix authentication; Mattermost's restriction was the reason to leave it
+(Team Edition has no SSO; Entry is a limited commercial free mode):
+link:https://docs.mattermost.com/product-overview/editions-and-offerings[Mattermost editions].
+
+If Element Call/MatrixRTC is added, the stack gains a LiveKit SFU (public TLS
+WebSocket and media ports), lk-jwt-service as a Synapse application service
+(0.11.0+ requires Synapse 1.167.0+), Synapse `matrix_rtc`/app-service
+configuration, and optional LiveKit TURN for restrictive networks:
+link:https://github.com/element-hq/lk-jwt-service/blob/main/docs/deployment.md[lk-jwt deployment].
+That is two additional services and more reverse-proxy/firewall surface, avoided
+while CppWiki links to its own LiveKit meetings.
+
+Operational burden: MAS owns Matrix accounts and sessions, so user provisioning
+and password/SSO lifecycle shift from Synapse to MAS (Synapse shared-secret
+registration is disabled):
+link:https://element-hq.github.io/synapse/latest/admin_api/register_api.html[Synapse registration API].
+MAS needs a separate auth domain and database with its own reverse-proxy rules:
+link:https://element-hq.github.io/matrix-authentication-service/setup/reverse-proxy.html[MAS reverse proxy],
+link:https://element-hq.github.io/matrix-authentication-service/setup/database.html[MAS database].
+Synapse and MAS have independent release cadences, and the current MatrixRTC
+stack imposes a minimum Synapse version on lk-jwt-service. No primary-source
+sizing for this exact stack was verified; run a small load test. The number and
+coupling of services are the main operational difference from Mattermost.
+
+== First implementation slice and go/no-go
+
+Timebox: 10 working days. Build the smallest slice that proves identity and sync;
+exclude E2EE, MatrixRTC, federation, voice messages, and a Rust/C++23 SDK.
+
+=== Server slice
+
+. Deploy Synapse 1.167.1 and MAS 1.31.1 with PostgreSQL and a reverse proxy.
+  Use MAS's single upstream OIDC provider pointing at Authentik, disable MAS
+  local passwords, and verify that a fresh browser session goes from MAS to
+  Authentik and back without a second credential prompt.
+. Keep federation off (empty federation domain whitelist). Do not deploy
+  Element Call, LiveKit-for-MatrixRTC, or lk-jwt-service.
+. Optionally use Element Web or Element X to verify the same deployment with a
+  mainstream client; this is a reference check, not a deliverable.
+
+=== Client slice
+
+. Add a small C++20 Matrix client/transport (QtNetwork, no QWebSocket) that:
+  * discovers MAS metadata, registers as a native OAuth 2.0 client (dynamic
+    registration or static client), performs authorization-code + PKCE in the
+    system browser, and stores access/refresh tokens securely;
+  * refreshes tokens, resumes after restart, runs initial and incremental
+    `/sync`, persists the `since` token and room cursors, and drops stale
+    callbacks the way ChatPage's generation counters do;
+  * lists joined rooms, reads recent timelines, sends messages, sends thread
+    replies with `m.thread`, and uploads/downloads one file.
+. Represent DMs as rooms in the same list; do not build a team hierarchy.
+. Leave encrypted rooms visibly unsupported: detect `m.room.encryption` and show
+  a clear state. Create only unencrypted rooms in the spike.
+. For calls, post a CppWiki meeting link in the room and open it through the
+  existing meeting flow; do not integrate MatrixRTC.
+
+=== Reuse of the existing ChatPage/Mattermost code
+
+The current tree has no provider abstraction: `ChatPage` directly owns
+`mattermost::MattermostClient` and uses its `MattermostTeam`,
+`MattermostChannel`, and `MattermostPost` structs. There is no transport
+interface to plug Matrix into.
+
+Reusable: the ChatPage widget shell (sign-in row, room/channel list, transcript,
+composer, status label); the async callback and generation-counter pattern for
+dropping stale responses; QtNetwork usage; and secure token storage (the existing
+QtKeychain token store can hold the MAS refresh token, but Authentik tokens are
+not Matrix tokens).
+
+Not reusable: Mattermost DTOs, `/api/v4` paths, team-to-channel loading, personal
+access-token login, the WebSocket connection/challenge (`QWebSocket`), and the
+Mattermost message/thread model without mapping to Matrix event IDs, relations,
+and room state. For the spike, adapt ChatPage directly or extract a minimal
+chat-room interface if Mattermost must stay as a fallback. Do not build a
+generic Mattermost-to-Matrix adapter over the existing DTOs.
+
+=== Go/no-go criteria
+
+Go for the next phase only if all pass:
+
+* **Identity:** one Authentik login through MAS works from a cold start, refresh
+  works after expiry and restart, logout works, users get expected localparts,
+  and no MAS password prompt appears.
+* **Sync reliability:** initial and incremental sync survive a network drop and
+  app restart with no duplicate/missing messages; the sync token persists; the
+  client handles a gapped/limited sync rather than assuming complete timelines.
+* **MVP features:** rooms and DMs are listed, messages send/receive, threads
+  work, and one file upload/download works in unencrypted rooms.
+* **Calls:** a room message with a CppWiki meeting link opens the existing
+  meeting flow; no Element Call/MatrixRTC code is required.
+* **Operations:** the stack can be deployed reproducibly, backed up, and
+  upgraded; MAS/Authentik failure modes are understood.
+* **Security decision:** CppWiki explicitly accepts unencrypted rooms for this
+  slice or has selected a crypto SDK path. If encrypted rooms are required from
+  day one, stop and choose matrix-rust-sdk via a C ABI/sidecar (or wait for a
+  non-beta libQuotient) before committing to the direct client.
+
+No-go if the MAS/Authentik chain cannot provide the required single-login
+experience, `/sync` performance is unacceptable, E2EE is a hard requirement
+without a crypto plan, or the native work exceeds the timebox because too much
+of ChatPage is being rebuilt.
+
+== Recommendation
+
+*Switch to Matrix as the new chat-server target now, with a gated first slice;
+keep the Mattermost PoC running as a fallback until go/no-go passes.* Use
+Synapse + MAS with Authentik as the only upstream identity provider. MAS is the
+forward auth path but is an additional service; if "single Authentik identity
+layer" means "no additional auth service at all", stop and resolve that first,
+because the only alternative is Synapse's legacy direct OIDC.
+
+Use a direct C++20 Client-Server API transport for the first slice. Do not add
+libQuotient (C++23 and beta on 0.10), matrix-rust-sdk (needs a custom C++/Rust
+boundary), or an E2EE implementation yet. Revisit those only when E2EE/offline
+requirements are decided.
+
+Keep CppWiki's existing LiveKit + transcription + prompter stack and link
+meetings from Matrix rooms. Do not integrate Element Call or MatrixRTC now: the
+LiveKit transport and call application are not yet in the spec, Element Call is
+being absorbed into Element, and CppWiki's own call features are more valuable
+than Matrix-native call presence.
+
+== Open questions
+
+. Does "single Authentik identity layer" permit MAS as the Matrix auth service
+  and account store, or must Authentik/Synapse be the only auth components?
+. Is E2EE required in the first release? If yes, is a custom matrix-rust-sdk C
+  ABI/sidecar acceptable, or must the desktop app stay C++20-only?
+. Do CppWiki users need to interoperate in encrypted rooms with Element Web/X
+  users, or is CppWiki the only chat client for an internal deployment?
+. Are voice messages required, and is an audio-file attachment with an unstable
+  voice-message marker acceptable while MSC3245 is open?
+. Is link-out to CppWiki's own meetings acceptable, or is Matrix-native call
+  presence/ringing required? If Element Call, what participant count and
+  commercial ESS features are expected?
+. Is federation needed now, later, or never?
+. Should Authentik logout propagate to MAS and CppWiki sessions, and what is the
+  account-provisioning/localpart policy?
+. Who operates Synapse, MAS, PostgreSQL, and the reverse proxy, and what are the
+  backup/upgrade guarantees? Is Element Web expected for some users, making its
+  MAS login path part of the test?
+
+== Sources
+
+All URLs were checked on 2026-12-19.
+
+=== Synapse and MAS
+
+* link:https://element-hq.github.io/synapse/latest/openid.html[Synapse OpenID Connect], link:https://element-hq.github.io/synapse/latest/usage/configuration/config_documentation.html[Synapse configuration], link:https://element-hq.github.io/synapse/latest/upgrade.html[Synapse upgrade notes]
+* link:https://element-hq.github.io/synapse/latest/setup/installation.html[Synapse installation], link:https://element-hq.github.io/synapse/latest/admin_api/register_api.html[Synapse registration API], link:https://github.com/element-hq/synapse/releases[Synapse releases]
+* link:https://element-hq.github.io/matrix-authentication-service/setup/index.html[MAS planning], link:https://element-hq.github.io/matrix-authentication-service/setup/homeserver.html[MAS homeserver], link:https://element-hq.github.io/matrix-authentication-service/setup/database.html[MAS database]
+* link:https://element-hq.github.io/matrix-authentication-service/setup/reverse-proxy.html[MAS reverse proxy], link:https://element-hq.github.io/matrix-authentication-service/setup/sso.html[MAS upstream SSO], link:https://element-hq.github.io/matrix-authentication-service/topics/authorization.html[MAS authorization]
+* link:https://github.com/element-hq/matrix-authentication-service[MAS repository], link:https://github.com/element-hq/matrix-authentication-service/releases[MAS releases], link:https://docs.element.io/latest/element-server-suite-pro/migration/MAS/[Element MAS migration]
+* link:https://element.io/blog/element-x-is-now-available-with-lts-ess-24-10/[Element X with ESS 24.10], link:https://matrix.org/blog/2025/04/morg-now-running-mas/[Matrix.org running MAS], link:https://raw.githubusercontent.com/element-hq/element-web/develop/docs/oauth.md[Element Web OAuth2], link:https://github.com/element-hq/element-web[Element Web]
+
+=== Matrix specification and client path
+
+* link:https://spec.matrix.org/v1.20/client-server-api/[Matrix v1.20 Client-Server API], link:https://spec.matrix.org/v1.20/client-server-api/#client-registration[Client registration], link:https://spec.matrix.org/v1.20/client-server-api/#get_matrixclientv1auth_metadata[Auth metadata]
+* link:https://spec.matrix.org/v1.20/client-server-api/#oauth-20-api[OAuth 2.0 API], link:https://spec.matrix.org/v1.20/client-server-api/#syncing[Syncing], link:https://spec.matrix.org/v1.20/client-server-api/#direct-messaging[Direct messaging]
+* link:https://spec.matrix.org/v1.20/client-server-api/#threading[Threading], link:https://spec.matrix.org/v1.20/client-server-api/#content-repository[Content repository], link:https://spec.matrix.org/v1.20/client-server-api/#end-to-end-encryption[E2EE], link:https://spec.matrix.org/v1.20/client-server-api/#server-side-key-backups[Key backup]
+* link:https://matrix.org/blog/2026/12/17/matrix-v1.20-release/[Matrix v1.20 release], link:https://spec.matrix.org/v1.20/changelog/v1.20/[Matrix v1.20 changelog], link:https://github.com/matrix-org/matrix-spec-proposals/pull/3245[MSC3245]
+* link:https://github.com/quotient-im/libQuotient[libQuotient], link:https://github.com/quotient-im/libQuotient/releases/tag/0.9.6.1[libQuotient 0.9.6.1], link:https://github.com/quotient-im/libQuotient/releases/tag/0.9.0[libQuotient 0.9.0]
+* link:https://github.com/quotient-im/libQuotient/releases/tag/0.10-beta1[libQuotient 0.10-beta1], link:https://github.com/quotient-im/libQuotient/blob/dev/COPYING[libQuotient licence], link:https://github.com/matrix-org/matrix-rust-sdk[Matrix Rust SDK]
+* link:https://github.com/matrix-org/matrix-rust-sdk/releases[Matrix Rust SDK releases], link:https://github.com/matrix-org/matrix-rust-sdk/blob/main/bindings/README.md[bindings], link:https://github.com/matrix-org/matrix-rust-sdk/blob/main/bindings/matrix-sdk-ffi/README.md[matrix-sdk-ffi]
+
+=== Calls
+
+* link:https://github.com/element-hq/element-call[Element Call], link:https://github.com/element-hq/element-call/releases[Element Call releases], link:https://github.com/element-hq/element-call/blob/main/docs/self_hosting.md[Element Call self-hosting]
+* link:https://element.io/blog/operator-i-need-an-exit-from-big-tech-calls/[Element: MatrixRTC and Element Call], link:https://github.com/element-hq/lk-jwt-service[lk-jwt-service], link:https://github.com/element-hq/lk-jwt-service/releases[lk-jwt-service releases]
+* link:https://github.com/element-hq/lk-jwt-service/blob/main/docs/deployment.md[lk-jwt-service deployment], link:https://github.com/element-hq/matrix-rust-rtc[matrix-rust-rtc], link:https://github.com/matrix-org/matrix-spec-proposals/pull/4195[MSC4195], link:https://github.com/matrix-org/matrix-spec-proposals/pull/4196[MSC4196]
+
+=== Context
+
+* link:https://docs.mattermost.com/product-overview/editions-and-offerings[Mattermost editions and offerings], link:https://forum.mattermost.com/t/mattermost-v11-changes-in-free-offerings/25126[Mattermost v11 changes]

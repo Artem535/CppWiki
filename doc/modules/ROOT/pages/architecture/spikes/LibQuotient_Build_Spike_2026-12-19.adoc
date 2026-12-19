@@ -1,0 +1,190 @@
+= libQuotient 0.10 Build Spike
+
+:revdate: 2026-12-19
+:status: Spike result
+
+== Purpose
+
+Verify that the Qt-native Matrix SDK choice from
+xref:architecture/spikes/Matrix_Integration_Spike_2026-12-19.adoc[Matrix Integration Spike]
+is practical for CppWiki: build libQuotient 0.10 with the project's Qt 6.11 toolchain, wire a
+small C++23 consumer to it, and prove a real login plus `/sync` against a local Synapse
+homeserver.
+
+This spike does not add Matrix support to CppWiki and does not change the Mattermost code. It
+answers one narrow question: can we adopt libQuotient 0.10 and what does that cost the
+CppWiki build?
+
+== Environment
+
+[cols="1,3"]
+|===
+| Component | Version / notes
+
+| OS / compiler | Fedora 44; GCC 16.2.1; CMake 4.3.0; Ninja
+| Qt | 6.11.2; CorePrivate, Qml, Sql, Test and Network modules present
+| Rust | rustc 1.100.0, cargo 1.100.0
+| ECM | extra-cmake-modules 6.32.0 (libQuotient requires 6.27+)
+| Corrosion | 0.6.1, built and installed into a local spike prefix
+| QtKeychain | 0.16.0, built and installed into a local spike prefix
+| SQLite | 3.51.2 headers, `sqlite3.pc` and unversioned library consumed locally
+| libQuotient | tag `0.10-beta1` (reports as `0.10.0~beta`)
+| Synapse | 1.167.1, SQLite database, local server name `localhost`
+|===
+
+== Build result
+
+libQuotient 0.10-beta1 built successfully with:
+
+[source,bash]
+----
+cmake -S .deps/libquotient-spike -B .deps/libquotient-build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=ON \
+  -DCMAKE_PREFIX_PATH="$WORK/.deps/quotient-deps/usr"
+cmake --build .deps/libquotient-build
+cmake --install .deps/libquotient-build
+----
+
+Findings:
+
+* The Rust part is unconditional: the configure step imports
+  `Quotient/crypto-sdk/Cargo.toml` through Corrosion and builds
+  `matrix_rust_sdk_crypto_cpp`. Cargo fetched and compiled the matrix-rust-sdk crypto
+  crates successfully; no Rust code was written for this spike.
+* The library declares `target_compile_features(... PUBLIC cxx_std_23)`, so every consumer
+  of `QuotientQt6` must compile as C++23.
+* A Debug shared build produced a large `libQuotientQt6.so` (about 479 MiB) and an about
+  870 MiB `libmatrix_rust_sdk_crypto_cpp.a`; a Release build is expected to be much smaller
+  but the Rust crypto dependency is still a packaging size consideration.
+* The installed CMake package expects `find_package(Qt6Keychain)` (a config package), not
+  just the `qt6keychain` target that CppWiki's FetchContent already defines. The spike had
+  to build and install QtKeychain into a prefix so that `find_package(QuotientQt6)` could
+  resolve it. ECM, Corrosion, SQLite headers/pkg-config and the Rust toolchain were also
+  installed or built outside CppWiki; none of these dependency changes are committed.
+
+== Integration probe: login and /sync against Synapse
+
+A small C++23 `QGuiApplication` probe was linked against the installed `QuotientQt6`
+package. It created a `Quotient::Connection`, called `setHomeserver()` to fetch the login
+flows, logged in with a password, started `syncLoop()`, then inspected `allRooms()` and each
+room's `messageEvents()`.
+
+Local Synapse was started from a Python 3.11 virtualenv with an SQLite database. A test user
+was registered with `register_new_matrix_user`; a public room named
+`CppWiki spike room` and the message `hello from curl` were created through the raw
+Client-Server API so that the sync result had a room and a message to find.
+
+Probe output:
+
+[source,text]
+----
+connected user=@testuser:localhost device=RZQTWVVSIG
+syncDone rooms=1
+room !rInHD22k8AzzQZ3oFi8h6jLBf3kkRFVN4PHqPj7RWRw name=CppWiki spike room timeline=7
+  message hello from curl
+messages=1
+----
+
+The probe exited with status 0. Two details mattered:
+
+* Constructing `Connection` with the homeserver URL is not enough for password login:
+  login flows must be loaded first via `setHomeserver(url)` (or a successful MXID
+  resolution) before `loginWithPassword()`. This is an API detail, not a blocker.
+* Room updates are applied through queued calls after `syncDone`, so a consumer must wait
+  for room/state signals or process the event loop before reading the timeline. The probe
+  waited 500 ms after `syncDone` before inspecting the room.
+
+The local test homeserver was stopped after the run. The probe, test user and all
+dependency artifacts live under the ignored `.deps/` directory and are not part of the
+repository.
+
+== What CppWiki's build would have to adopt
+
+[cols="1,3"]
+|===
+| Change | Detail
+
+| C++23 | `QuotientQt6` propagates `cxx_std_23` to `cppwiki_app`. Either the app target (at least
+the targets including libQuotient headers) moves to C++23, or the whole project baseline is
+raised; the spike confirms the toolchain supports it but did not change CppWiki's
+`CMAKE_CXX_STANDARD 20`.
+| Qt baseline | libQuotient 0.10 requires Qt 6.8+ (CppWiki currently says Qt 6.5+). On Qt 6.10+
+it also needs `Qt6::CorePrivate`; its package also asks for Qt `Sql` and Qt `Test` in
+addition to the modules CppWiki already finds.
+| ECM / Corrosion | Add ECM 6.27+ and Corrosion 0.6.1+ as build dependencies. Corrosion can
+be fetched by CppWiki but must be available before `find_package(QuotientQt6)`.
+| QtKeychain | Provide a visible `Qt6Keychain` config package (build/install the existing
+FetchContent dependency, or use a system package) instead of only an internal target.
+| SQLite | Add SQLite development headers, library and `sqlite3.pc` (for example through
+vcpkg). The spike had to install the Fedora `sqlite-devel` files into a local prefix.
+| Rust and Cargo | CI, developer machines and packaging need a Rust toolchain and network
+access to crates.io for Cargo. This is the largest new toolchain requirement.
+| OpenSSL | libQuotient also links OpenSSL; CppWiki already has OpenSSL available in its
+server build.
+| Packaging | Ship libQuotient, QtKeychain and the Rust crypto library at runtime; the
+installed libQuotient shared library embeds the Rust crypto code but adds its size and
+license notices.
+|===
+
+== Follow-up: opt-in integration landed
+
+The first integration slice is behind the off-by-default CMake option
+`CPPWIKI_ENABLE_MATRIX`:
+
+* the build finds an installed `QuotientQt6` package, asks Qt 6.8+ and its `Sql`/`Test`
+  components (plus `CorePrivate` on Qt 6.10+), and links it to `cppwiki_app`;
+* `cppwiki_app` is compiled as C++23 when the option is on, because `QuotientQt6`
+  propagates `cxx_std_23`;
+* CppWiki keeps building QtKeychain through FetchContent. libQuotient's package calls
+  `find_package(Qt6Keychain)`; `Qt6Keychain_DIR` is pointed at a small config shim in
+  `cmake/qtkeychain-shim/` so that lookup reuses the existing `qt6keychain` target instead of
+  requiring a second installed QtKeychain;
+* a `MatrixChatPage` (`src/gui/matrix_chat_page.*`) replaces the Mattermost chat page in the
+  Chat rail mode when the option is on. It logs in with homeserver + user id + password or
+  with the **Sign in with SSO** button, shows joined rooms and room messages, and sends text
+  through libQuotient. The SSO button uses libQuotient's `SsoSession`
+  (`/login/sso/redirect` + login token), which is the legacy Matrix SSO flow that MAS exposes
+  through its compatibility layer; it has not yet been verified end-to-end against
+  MAS + Authentik, and the modern MAS OAuth2 Authorization Code + PKCE flow is still a
+  follow-up. E2EE policy, files/voice messages and calls are out of scope of this slice.
+* after a successful password or SSO login the page stores the account metadata through
+  libQuotient's `AccountSettings` (homeserver, device id, device name) and libQuotient writes
+  the access token to the OS keychain. On the next start the page reads the stored account and
+  token and calls `assumeIdentity()` to restore the session without another login prompt.
+  Token refresh/expiry and logout are handled by the broker lifecycle described in
+  xref:architecture/adr/ADR-022-matrix-chat-token-broker.adoc[ADR-022]; without a valid
+  persisted token the user goes through the broker or the browser SSO again. This gives the
+  intended "one Authentik login" UX at the credential level: Authentik's browser session is
+  reused by the Matrix SSO redirect, while each service still receives its own token.
+
+Verified on the spike environment by configuring with `-DCPPWIKI_ENABLE_MATRIX=ON` and the
+local libQuotient prefix, building `cppwiki_app`, and starting it offscreen for 8 seconds
+without a crash. The desktop build without the option is unchanged. CI (including a Rust
+build job) and the remaining consumer dependencies (SQLite pkg-config, an installed
+libQuotient package in the runner) still need to be added before enabling the option by
+default.
+
+== Recommendation
+
+libQuotient 0.10 is viable on this toolchain: it builds, logs in against Synapse and
+synchronises a room and message with the Rust crypto layer present. The beta status and the
+C++23/Rust build baseline are real costs, but they are manageable given the stated
+readiness to change the baseline.
+
+Next step, if Matrix is adopted: integrate libQuotient as the Matrix transport module behind
+the chat surface, starting with `cppwiki_app` on C++23, a visible QtKeychain package, SQLite
+in the dependency set, and a build/CI job that proves the Rust crypto build. Re-evaluate
+after that integration whether E2EE behavior is acceptable; the matrix-rust-sdk crypto
+dependency is still beta for libQuotient as a whole even though the build itself succeeded
+here.
+
+== Sources
+
+* libQuotient repository and 0.10-beta1 release:
+  link:https://github.com/quotient-im/libQuotient[libQuotient],
+  link:https://github.com/quotient-im/libQuotient/releases/tag/0.10-beta1[0.10-beta1].
+* Build prerequisites and C++23 requirement:
+  link:https://github.com/quotient-im/libQuotient#getting-and-using-libquotient[libQuotient README].
+* CMake requirements observed in the checked-out tag: `find_package` for Qt Core/Network/Gui/Test/Sql/Qml,
+  Corrosion 0.6.1, QtKeychain, ECM, SQLite pkg-config, OpenSSL; `cxx_std_23` on the library target.
+* Synapse version from the local virtualenv (`matrix-synapse` 1.167.1).

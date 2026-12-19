@@ -6,10 +6,13 @@
 #include <userver/server/handlers/auth/handler_auth_config.hpp>
 
 #include "server/components/ai_config_component.h"
+#include "server/components/matrix_config_component.h"
+#include "server/components/sync_bootstrap_component.h"
+#include "server/handlers/admin_handler.h"
 #include "server/handlers/ai_handler.h"
 #include "server/handlers/health_handler.h"
-#include "server/handlers/admin_handler.h"
 #include "server/handlers/lock_handler.h"
+#include "server/handlers/matrix_token_handler.h"
 #include "server/handlers/openapi_handler.h"
 #include "server/handlers/options_handler.h"
 #include "server/handlers/presence_handler.h"
@@ -17,7 +20,6 @@
 #include "server/handlers/swagger_ui_handler.h"
 #include "server/handlers/sync_config_handler.h"
 #include "server/handlers/workspace_handler.h"
-#include "server/components/sync_bootstrap_component.h"
 #include "server/middleware/auth_checker_impl.h"
 
 namespace cppwiki::server::components {
@@ -32,8 +34,8 @@ class AuthCheckerFactory final : public userver::server::handlers::auth::AuthChe
       : http_client_(context.FindComponent<userver::components::HttpClient>().GetHttpClient()) {}
 
   [[nodiscard]] auto MakeAuthChecker(
-      const userver::server::handlers::auth::HandlerAuthConfig& config)
-      const -> userver::server::handlers::auth::AuthCheckerBasePtr override {
+      const userver::server::handlers::auth::HandlerAuthConfig& config) const
+      -> userver::server::handlers::auth::AuthCheckerBasePtr override {
     return std::make_shared<middleware::AuthCheckerImpl>(
         http_client_, middleware::JwtAuthConfig::FromHandlerAuthConfig(config));
   }
@@ -45,8 +47,7 @@ class AuthCheckerFactory final : public userver::server::handlers::auth::AuthChe
 }  // namespace
 
 auto RegisterCppWikiComponents(userver::components::ComponentList& component_list,
-                               bool swagger_enabled)
-    -> userver::components::ComponentList& {
+                               bool swagger_enabled) -> userver::components::ComponentList& {
   component_list.Append<handlers::HealthHandler>();
   component_list.Append<handlers::OptionsHandler>();
   if (swagger_enabled) {
@@ -62,6 +63,9 @@ auto RegisterCppWikiComponents(userver::components::ComponentList& component_lis
   component_list.Append<handlers::ProtectedPageHandler>();
   component_list.Append<AiConfigComponent>();
   component_list.Append<handlers::AiHandler>();
+  component_list.Append<MatrixConfigComponent>();
+  component_list.Append<handlers::MatrixTokenHandler>();
+  component_list.Append<handlers::MatrixTokenRevokeHandler>();
 
   static const auto kAuthCheckerRegistration =
       (userver::server::handlers::auth::RegisterAuthCheckerFactory<AuthCheckerFactory>(), true);

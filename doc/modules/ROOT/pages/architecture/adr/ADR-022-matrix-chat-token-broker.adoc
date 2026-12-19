@@ -1,0 +1,164 @@
+= ADR-022: Matrix Chat Token Broker via MAS Admin API
+
+:revdate: 2026-12-19
+:status: Accepted
+
+== Context
+
+CppWiki already signs the desktop user in through Authentik (OIDC Authorization Code + PKCE)
+and validates the resulting JWT on `cppwiki_server`. The Matrix chat target uses Synapse with
+Matrix Authentication Service (MAS), where Authentik is the upstream identity provider. The
+product requirement is that signing in to CppWiki makes chat immediately available — no second
+password form and no browser SSO round-trip.
+
+Matrix access tokens are issued by MAS, not by Authentik; a CppWiki JWT cannot be replayed as
+a Matrix token. The supported MAS user grants are authorization code, device authorization and
+client credentials. MAS does not provide an OAuth2 token-exchange grant for an existing
+Authentik token. Two viable architectures were considered:
+
+* *MAS as the common OAuth provider for CppWiki and Matrix.* One token would cover both, but
+  CppWiki's server would have to replace its Authentik JWKS validation with MAS introspection,
+  and the Authentik `roles`/`groups` claims that drive Sync Gateway channels and admin access
+  are not part of MAS's standard OIDC claims.
+* *Server-side token broker.* Keep CppWiki's Authentik authentication and roles unchanged;
+  `cppwiki_server` exchanges the authenticated CppWiki session for a Matrix token using MAS's
+  Admin API.
+
+The deployment is a single trusted contour (CppWiki server, MAS and Synapse are operated
+together), which makes the broker's privileged MAS client acceptable for the first iteration.
+
+== Decision
+
+`cppwiki_server` provides an authenticated endpoint `POST /api/v1/chat/matrix-token`. It
+requires the normal CppWiki Authentik bearer token and returns:
+
+[source,json]
+----
+{
+  "apiVersion": 1,
+  "ok": true,
+  "result": {
+    "homeserverUrl": "https://matrix.example.test",
+    "userId": "@alice:example.test",
+    "deviceId": "cppwiki-<stable-id>",
+    "accessToken": "...",
+    "expiresAt": "optional ISO-8601 timestamp",
+    "sessionId": "MAS personal-session id"
+  }
+}
+----
+
+The server:
+
+. takes the authenticated `JwtPrincipal.preferred_username`;
+. obtains a MAS Admin API access token with the client-credentials grant
+  (`scope=urn:mas:admin`) using a statically configured, server-side MAS admin client;
+. looks up the MAS user whose username matches the Authentik `preferred_username`; if the
+  user does not exist yet, provisions it through `POST /api/admin/v1/users` (username and
+  display name) so a CppWiki login does not require a separate MAS registration;
+. creates a personal session with the scope
+  `urn:matrix:client:api:* urn:matrix:client:device:<deviceId>`, which also provisions the
+  Matrix device, and returns the personal access token;
+. never sends the MAS admin client secret to the desktop and never logs the returned token.
+
+The desktop `MatrixChatPage` asks `cppwiki_server` for this token when the CppWiki auth session
+is available, then calls libQuotient's `assumeIdentity(userId, deviceId, accessToken)` and
+starts `/sync`. Manual password login and SSO remain fallback controls. The device id is
+generated once on the desktop and persisted locally, so repeated logins reuse one Matrix
+device.
+
+Configuration lives in the `matrix` section of `config/server.yaml` (or the corresponding
+`CPPWIKI_MATRIX_*` environment variables); `admin_client_secret` should be supplied through
+the environment. The endpoint is disabled until `matrix.enabled` is true and the MAS admin
+client, MAS URL, homeserver URL and server name are configured.
+
+The response also carries a `sessionId`. When a token has an `expiresAt`, the desktop schedules
+a broker refresh before expiry. When the CppWiki session signs out, the desktop calls the
+matching authenticated `POST /api/v1/chat/matrix-token/revoke` endpoint with that `sessionId`;
+the server verifies that the MAS personal session belongs to the current user before revoking
+it. A broker refresh revokes the previous personal session. Sign-out also logs out the
+libQuotient connection, which performs a best-effort Matrix `/logout` and removes the local
+keychain entry, account settings and local database; a fallback cleanup runs if that logout
+fails.
+
+== Deployment record
+
+The first live stand is deployed on `psy`:
+
+* Synapse: `https://matrix.cppwiki.ru`, with `server_name: matrix.cppwiki.ru`.
+* MAS: `https://mas.cppwiki.ru`, with `public_base` and OIDC issuer set to that URL and an
+  Authentik upstream provider configured for the `mas` application. The provider uses
+  `claims_imports.localpart.on_conflict: set`, so a user provisioned by the broker is linked
+  to their Authentik identity on their first interactive login.
+* `cppwiki_server` broker configuration: `mas_url: https://mas.cppwiki.ru`,
+  `homeserver_url: https://matrix.cppwiki.ru`, `server_name: matrix.cppwiki.ru`.
+* Caddy routes `/_matrix/client/*/{login,logout,refresh}` to MAS and the rest of the Matrix
+  client API to Synapse.
+
+Live validation covered: a real Authentik JWT (`aud: cpp-wiki`, `preferred_username:
+matrix-test`) -> broker -> MAS Admin API personal session -> Synapse token -> room creation ->
+libQuotient `assumeIdentity()`/`/sync`/send -> broker revoke. A second user, `matrix-auto`,
+did not exist in MAS and was provisioned by the broker on the first token request; the same
+user could subsequently log in through Authentik and was linked to the existing MAS account.
+Two operational details matter:
+
+* MAS returns `201 Created` for personal-session creation and may return `204 No Content` for
+  revoke; the broker must accept the full 2xx range, not only `IsOk()` (HTTP 200).
+* Synapse caches MAS token-introspection results for up to two minutes, so a revoked token can
+  still be accepted by Synapse until that cache entry expires. MAS introspection itself reports
+  `active: false` immediately.
+
+== Consequences
+
+=== Positive
+
+* Signing in to CppWiki is the only interactive login; chat is available immediately.
+* CppWiki keeps its Authentik identity, roles and groups, so Sync Gateway channel access and
+  admin checks do not change.
+* The Matrix transport remains behind the existing CppWiki-owned chat page and libQuotient
+  boundary; the broker only issues credentials.
+
+=== Negative / follow-ups
+
+* `cppwiki_server` holds a MAS admin client that can mint personal sessions for users; it must
+  be treated as a high-privilege secret (environment/secret store, restricted network access,
+  audit logging). MAS authenticates the client with `urn:mas:admin`, so access to that client
+  is equivalent to admin access to MAS.
+* The mapping relies on Authentik `preferred_username` matching the MAS localpart; installations
+  with different mapping rules need an explicit mapping configuration or a lookup by another
+  stable link attribute.
+* Personal-session expiry and refresh are handled by the desktop timer; sign-out revokes the
+  known `sessionId` when the CppWiki sign-out signal arrives. With
+  `token_expires_in_seconds: 0`, a token lives until revoked. Local keychain/account/database
+  cleanup is handled by libQuotient logout with a fallback; Matrix device cleanup is
+  best-effort. Revoking all sessions if the desktop loses its stored `sessionId` remains a
+  follow-up.
+* Only MAS/Synapse standard token introspection and Admin API availability are assumed; the
+  endpoint must be revisited if MAS changes the admin API.
+* LiveKit call tokens will follow the same server-side pattern (issue from the authenticated
+  CppWiki session) in a later slice.
+* CI and packaging still need an installable matrix dependency/run environment before
+  `CPPWIKI_ENABLE_MATRIX` can become the default.
+
+== Alternatives considered
+
+* *MAS as the common OAuth provider for CppWiki (option 2).* Rejected for now because it
+  requires replacing CppWiki's JWT/JWKS auth with MAS introspection and relocating Authentik
+  role/group claims into another source; it can be revisited if CppWiki's authorization model
+  is intentionally migrated to MAS.
+* *Browser SSO with the existing Authentik session.* Rejected because it still requires a
+  browser round-trip and consent, not immediate availability after CppWiki login.
+* *Matrix application service impersonation.* Rejected as a larger, more invasive federation
+  model than an Admin API token broker for this single-trust-contour deployment.
+
+== References
+
+* MAS Admin API and personal sessions:
+  link:https://element-hq.github.io/matrix-authentication-service/topics/admin-api.html[MAS Admin API].
+* MAS OAuth2 grants and compatibility sessions:
+  link:https://element-hq.github.io/matrix-authentication-service/topics/authorization.html[Authorization and sessions].
+* MAS scopes:
+  link:https://element-hq.github.io/matrix-authentication-service/reference/scopes.html[OAuth 2.0 scopes].
+* Implementation: `src/server/service/matrix_token_service.*`, `src/server/handlers/matrix_token_handler.*`,
+  `src/server/components/matrix_config_component.*`; desktop: `src/backend/backend_client.*`,
+  `src/gui/matrix_chat_page.*`.
