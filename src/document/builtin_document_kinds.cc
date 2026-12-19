@@ -10,6 +10,7 @@
 #include "document/block_note_snapshot.h"
 #include "document/document_kind_registry.h"
 #include "document/document_plain_text.h"
+#include "document/markdown_page_schema.h"
 #include "document/meeting_document_schema.h"
 
 namespace cppwiki::document {
@@ -334,6 +335,33 @@ auto MakeMeetingDescriptor() -> DocumentKindDescriptor {
   };
 }
 
+// Read-only imported Markdown pages (issue #252). Connectors such as Outline create them; they
+// are never offered in the New document menu and have no file form. Source provenance lives in
+// the snapshot and is shown by the native viewer.
+auto MakeMarkdownPageDescriptor() -> DocumentKindDescriptor {
+  return DocumentKindDescriptor{
+      .key = std::string(kMarkdownPageKey),
+      .display_name = "Markdown page",
+      .user_creatable = false,
+      .validator = &ValidateMarkdownPageSnapshotJson,
+      .payload = DocumentKindPayload::kRawJson,
+      .make_empty_snapshot = &MakeEmptyMarkdownPageSnapshot,
+      .file_exchange = DocumentKindFileExchange{},
+      .icon_resource_path = "",
+      .property_catalog =
+          {
+              DocumentKindPropertySpec{.name = std::string(kMarkdownPageSourceSystemProperty)},
+              DocumentKindPropertySpec{.name = std::string(kMarkdownPageSourceUrlProperty)},
+              DocumentKindPropertySpec{.name = std::string(kMarkdownPageSourceCollectionProperty)},
+              DocumentKindPropertySpec{.name = std::string(kMarkdownPageSourceDocumentProperty)},
+              DocumentKindPropertySpec{.name = std::string(kMarkdownPageSourceRevisionProperty)},
+              DocumentKindPropertySpec{.name = std::string(kMarkdownPageSourceUpdatedAtProperty)},
+          },
+      .editor_factory = nullptr,
+      .plain_text = &MarkdownPagePlainTextFromSnapshot,
+  };
+}
+
 }  // namespace
 
 void RegisterBuiltInDocumentKinds(DocumentKindRegistry& registry) {
@@ -341,7 +369,7 @@ void RegisterBuiltInDocumentKinds(DocumentKindRegistry& registry) {
       MakeWikiPageDescriptor(),         MakeJupyterNotebookDescriptor(),
       MakeExcalidrawCanvasDescriptor(), MakeOpenApiSpecDescriptor(),
       MakeProjectBoardDescriptor(),     MakeTaskDescriptor(),
-      MakeMeetingDescriptor()};
+      MakeMeetingDescriptor(),          MakeMarkdownPageDescriptor()};
   for (auto& descriptor : descriptors) {
     const auto key = descriptor.key;
     const auto error = registry.Register(std::move(descriptor));

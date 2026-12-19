@@ -199,6 +199,7 @@ void TestBuiltInKeysAreUnchanged() {
       {document::DocumentKind::kProjectBoard, "projectBoard"},
       {document::DocumentKind::kTask, "task"},
       {document::DocumentKind::kMeeting, "meeting"},
+      {document::DocumentKind::kMarkdownPage, "markdownPage"},
   };
   for (const auto& [kind, key] : expected) {
     Require(kind.key() == key, "a built-in constant should carry its persisted key");
@@ -224,7 +225,7 @@ void TestDefaultRegistryHoldsTheBuiltInKindsInOrder() {
   const auto kinds = document::DocumentKindRegistry::Default().All();
   const auto keys = std::vector<std::string_view>{
       "wikiPage", "jupyterNotebook", "excalidrawCanvas", "openApiSpec", "projectBoard",
-      "task",     "meeting"};
+      "task",     "meeting",         "markdownPage"};
   Require(kinds.size() == keys.size(),
           "the default registry should hold exactly the built-in kinds");
   for (std::size_t index = 0; index < keys.size(); ++index) {
@@ -287,6 +288,23 @@ void TestBuiltInDescriptorsDescribeTheKindsAsHandledBefore() {
           "a meeting record should have no file form");
   Require(meeting->property_catalog.size() == 5,
           "a meeting record should declare its five typed properties");
+
+  const auto* markdown = registry.Find(document::DocumentKind::kMarkdownPage);
+  Require(markdown != nullptr, "the imported markdown page kind should be registered");
+  Require(markdown->display_name == "Markdown page",
+          "the imported markdown page display name should be set");
+  Require(!markdown->user_creatable,
+          "an imported markdown page is created by a connector, not by hand");
+  Require(markdown->payload == document::DocumentKindPayload::kRawJson,
+          "an imported markdown page should travel as raw JSON");
+  Require(markdown->validator != nullptr && markdown->plain_text != nullptr,
+          "an imported markdown page should have a validator and a plain-text extractor");
+  Require(markdown->file_exchange.export_extension.empty() &&
+              markdown->file_exchange.import_extensions.empty(),
+          "an imported markdown page should have no file form");
+  Require(markdown->property_catalog.size() == 6 &&
+              markdown->property_catalog.front().name == "Source system",
+          "an imported markdown page should declare its six provenance properties");
 }
 
 void TestBuiltInTemplatesAndValidatorsMatchTheirKinds() {
@@ -427,7 +445,7 @@ void TestAllListsKindsInRegistrationOrder() {
 
   const auto keys = std::vector<std::string_view>{
       "recipe",       "wikiPage", "jupyterNotebook", "excalidrawCanvas", "openApiSpec",
-      "projectBoard", "task",     "meeting",         "checklist"};
+      "projectBoard", "task",     "meeting",         "markdownPage",     "checklist"};
   const auto kinds = registry.All();
   Require(kinds.size() == keys.size(), "All() should list every registered kind");
   for (std::size_t index = 0; index < keys.size(); ++index) {
@@ -537,7 +555,7 @@ void TestRegisteringBuiltInKindsTwiceIsHarmless() {
   document::DocumentKindRegistry registry;
   document::RegisterBuiltInDocumentKinds(registry);
   document::RegisterBuiltInDocumentKinds(registry);
-  Require(registry.All().size() == 7,
+  Require(registry.All().size() == 8,
           "registering the built-in kinds twice should not duplicate them");
 }
 

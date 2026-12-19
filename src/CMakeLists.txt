@@ -70,6 +70,29 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     cppwiki_apply_common_options(cppwiki_plugins_ui)
 endif ()
 
+# Host-side providers for the platform service facades used by connectors (settings, HTTP,
+# structured logging). Credentials live in src/auth/ with the other keychain integrations.
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_library(cppwiki_plugin_platform_services STATIC
+            plugins/platform_services.cc
+            plugins/platform_services.h
+    )
+
+    target_include_directories(cppwiki_plugin_platform_services
+            PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
+    target_link_libraries(cppwiki_plugin_platform_services
+            PUBLIC
+            cppwiki_plugins
+            Qt6::Network
+            spdlog::spdlog
+    )
+
+    cppwiki_apply_common_options(cppwiki_plugin_platform_services)
+endif ()
+
 # Document model (PageMetadata/Document, the BlockNote snapshot shape) and the document kind
 # registry (ADR-021). Its own target so the registry is linked once by the app and by every test
 # that handles documents, instead of each of them compiling the module's sources.
@@ -87,6 +110,8 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
             document/document_plain_text.h
             document/document_validator.cc
             document/document_validator.h
+            document/markdown_page_schema.cc
+            document/markdown_page_schema.h
             document/meeting_document_schema.cc
             document/meeting_document_schema.h
     )
@@ -154,6 +179,8 @@ qt_add_executable(cppwiki_app
         agent/qt_agent_transport.h
         auth/ai_api_key_store.cc
         auth/ai_api_key_store.h
+        auth/keychain_credentials.cc
+        auth/keychain_credentials.h
         auth/auth_token_bundle.h
         auth/auth_session_manager.cc
         auth/auth_session_manager.h
@@ -193,6 +220,8 @@ qt_add_executable(cppwiki_app
         gui/document_file_exchange.h
         gui/document_kind_editors.cc
         gui/document_kind_editors.h
+        gui/markdown/markdown_page_viewer.cc
+        gui/markdown/markdown_page_viewer.h
         gui/meeting/meeting_record_editor.cc
         gui/meeting/meeting_record_editor.h
         gui/unified_search_dialog.cc
@@ -280,6 +309,7 @@ target_link_libraries(cppwiki_app
         cppwiki_plugins
         cppwiki_document
         cppwiki_document_access
+        cppwiki_plugin_platform_services
 )
 
 qt_add_resources(cppwiki_app cppwiki_qml_resources
@@ -757,6 +787,17 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
         target_link_libraries(cppwiki_app
                 PRIVATE
                 cppwiki_plugin_search_fts
+        )
+    endif ()
+endif ()
+
+# Outline connector plugin (issue #252, S2).
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(plugins/outline_connector)
+    if (CPPWIKI_BUILD_DESKTOP_APP)
+        target_link_libraries(cppwiki_app
+                PRIVATE
+                cppwiki_plugin_outline_connector
         )
     endif ()
 endif ()
