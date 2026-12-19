@@ -692,6 +692,11 @@ endif ()
 # Meeting call service (issue #248): capture + transport plugin, its CLI harness and the
 # transcript-phrase event contract. Separate targets so the core tests run without LiveKit or
 # Qt Multimedia while the app and harness wire the real backends.
+# Meeting summary and live-prompter pipelines (issue #250), ported from Sessio.
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(prompter)
+endif ()
+
 # Meeting document persistence (issue #249): call/transcript events -> a synced meeting document.
 if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     add_subdirectory(meeting)
@@ -699,6 +704,19 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
         target_link_libraries(cppwiki_app
                 PRIVATE
                 cppwiki_meeting
+        )
+    endif ()
+endif ()
+
+# Summary and live-prompter plugins (issue #250).
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(plugins/meeting_summary)
+    add_subdirectory(plugins/live_prompter)
+    if (CPPWIKI_BUILD_DESKTOP_APP)
+        target_link_libraries(cppwiki_app
+                PRIVATE
+                cppwiki_plugin_meeting_summary
+                cppwiki_plugin_live_prompter
         )
     endif ()
 endif ()

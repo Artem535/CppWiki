@@ -8,14 +8,19 @@
 #include <QFontDatabase>
 #include <QSettings>
 #include <QStringList>
+#include <cstddef>
 #include <filesystem>
+#include <mutex>
 #include <oclero/qlementine.hpp>
 #include <optional>
+#include <string>
 
 #include "app/accent_color.h"
 #include "app/application_stylesheet.h"
+#include "auth/ai_api_key_store.h"
 #include "auth/auth_session_manager.h"
 #include "backend/backend_client.h"
+#include "core/ai_endpoint.h"
 #include "core/constants.h"
 #include "core/qt_string.h"
 #include "gui/document_kind_editors.h"
@@ -23,6 +28,10 @@
 #include "meeting/meeting_recorder.h"
 #include "plugins/executor.h"
 #include "plugins/host.h"
+#include "plugins/live_prompter/live_prompter_plugin.h"
+#include "plugins/meeting_summary/meeting_summary_plugin.h"
+#include "prompter/cloud_engine.h"
+#include "prompter/generation_runner.h"
 #include "storage/repository_factory.h"
 #if defined(CPPWIKI_ENABLE_CALL_SERVICE)
 #include "call/call_service_runtime.h"
@@ -92,6 +101,46 @@ auto ResolveThemePath() -> QString {
 
 }  // namespace
 
+struct PrompterKeyCache {
+  mutable std::mutex mutex;
+  std::string api_key;
+
+  auto Get() const -> std::string {
+    std::lock_guard lock(mutex);
+    return api_key;
+  }
+
+  void Set(std::string key) {
+    std::lock_guard lock(mutex);
+    api_key = std::move(key);
+  }
+
+  void Clear() {
+    std::lock_guard lock(mutex);
+    api_key.clear();
+  }
+};
+
+namespace {
+
+auto MakePrompterEngineFactory(std::shared_ptr<PrompterKeyCache> key_cache)
+    -> prompter::EngineFactory {
+  return [key_cache = std::move(key_cache)]() -> std::unique_ptr<prompter::PrompterEngine> {
+    const QSettings settings;
+    const auto program_settings = ProgramSettings::FromSettings(settings);
+    auto endpoint = ai::ChatCompletionsUrl(program_settings.AiBaseUrl());
+    const auto suffix = QStringLiteral("/chat/completions");
+    if (endpoint.endsWith(suffix)) {
+      endpoint.chop(suffix.size());
+    }
+    const prompter::CloudConfig config{endpoint, program_settings.AiModel(),
+                                       QString::fromStdString(key_cache->Get())};
+    return prompter::createCloudEngine(config);
+  };
+}
+
+}  // namespace
+
 auto GetQlementineStyle() -> oclero::qlementine::QlementineStyle* {
   return g_qlementine_style;
 }
@@ -130,6 +179,20 @@ Application::Application(int& argc, char** argv) : qt_application_(argc, argv) {
     spdlog::error("Could not register the call service plugin: {}", call_service_error);
   }
 #endif
+  prompter_key_cache_ = std::make_shared<PrompterKeyCache>();
+  prompter_key_store_ = std::make_unique<auth::AiApiKeyStore>(
+      ToQString(constants::kApplicationName), &qt_application_);
+  QObject::connect(prompter_key_store_.get(), &auth::AiApiKeyStore::apiKeyLoaded, &qt_application_,
+                   [this](const QString& key) { prompter_key_cache_->Set(key.toStdString()); });
+  QObject::connect(prompter_key_store_.get(), &auth::AiApiKeyStore::apiKeyMissing, &qt_application_,
+                   [this]() { prompter_key_cache_->Clear(); });
+  QObject::connect(prompter_key_store_.get(), &auth::AiApiKeyStore::storageError, &qt_application_,
+                   [](const QString& operation, const QString& message) {
+                     spdlog::warn(
+                         "Could not read the AI provider key for prompter plugins ({}): {}",
+                         operation.toStdString(), message.toStdString());
+                   });
+  prompter_key_store_->Load();
   QObject::connect(auth_session_manager_.get(), &auth::AuthSessionManager::accessTokenChanged,
                    backend_client_.get(), &backend::BackendClient::SetAccessToken);
   QObject::connect(auth_session_manager_.get(), &auth::AuthSessionManager::accessTokenChanged,
@@ -157,6 +220,9 @@ Application::Application(int& argc, char** argv) : qt_application_(argc, argv) {
 
     const QSettings settings;
     settings_.emplace(ProgramSettings::FromSettings(settings));
+    if (prompter_key_store_) {
+      prompter_key_store_->Load();
+    }
     if (context_) {
       context_->settings = *settings_;
     }
@@ -201,12 +267,30 @@ void Application::ReloadContext() {
   // Create document repository using factory (CBLite if available, otherwise file-based)
   auto repository = storage::RepositoryFactory::Create(*settings_);
   if (!meeting_recorder_) {
-    meeting_recorder_ = std::make_unique<meeting::MeetingRecorder>(repository, "cppwiki-desktop");
+    meeting_recorder_ = std::make_shared<meeting::MeetingRecorder>(repository, "cppwiki-desktop");
     if (plugin_host_ != nullptr && !meeting_recorder_->Attach(plugin_host_->Bus())) {
       spdlog::warn("Could not attach the meeting recorder to the plugin event bus.");
     }
   } else {
     meeting_recorder_->SetRepository(repository);
+  }
+  if (!prompter_plugins_registered_ && plugin_host_ != nullptr) {
+    plugins::LivePrompterPluginDependencies live_dependencies;
+    live_dependencies.engine_factory = MakePrompterEngineFactory(prompter_key_cache_);
+    const auto live_error =
+        plugins::RegisterLivePrompterPlugin(*plugin_host_, std::move(live_dependencies));
+    if (!live_error.empty()) {
+      spdlog::error("Could not register the live prompter plugin: {}", live_error);
+    }
+    plugins::MeetingSummaryPluginDependencies summary_dependencies;
+    summary_dependencies.recorder = meeting_recorder_;
+    summary_dependencies.engine_factory = MakePrompterEngineFactory(prompter_key_cache_);
+    const auto summary_error =
+        plugins::RegisterMeetingSummaryPlugin(*plugin_host_, std::move(summary_dependencies));
+    if (!summary_error.empty()) {
+      spdlog::error("Could not register the meeting summary plugin: {}", summary_error);
+    }
+    prompter_plugins_registered_ = true;
   }
   auth_session_manager_->ApplySettings(*settings_);
   backend_client_->ApplySettings(*settings_);

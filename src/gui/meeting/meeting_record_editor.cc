@@ -1,6 +1,9 @@
 #include "gui/meeting/meeting_record_editor.h"
 
 #include <QFont>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QLabel>
 #include <QStringList>
 #include <QTextBrowser>
@@ -46,6 +49,13 @@ MeetingRecordEditor::MeetingRecordEditor(QWidget* parent) {
   metadata_label_->setWordWrap(true);
   layout->addWidget(metadata_label_);
 
+  summary_view_ = new QTextBrowser(widget_);
+  summary_view_->setObjectName(QStringLiteral("meeting-record-summary"));
+  summary_view_->setReadOnly(true);
+  summary_view_->setOpenLinks(false);
+  summary_view_->hide();
+  layout->addWidget(summary_view_);
+
   transcript_view_ = new QTextBrowser(widget_);
   transcript_view_->setObjectName(QStringLiteral("meeting-record-transcript"));
   transcript_view_->setReadOnly(true);
@@ -71,6 +81,8 @@ void MeetingRecordEditor::Load(const QByteArray& raw_snapshot_json) {
     metadata_label_->setText(QStringLiteral("This meeting record could not be loaded: %1")
                                  .arg(QString::fromStdString(error)));
     transcript_view_->clear();
+    summary_view_->clear();
+    summary_view_->hide();
     return;
   }
 
@@ -98,6 +110,44 @@ void MeetingRecordEditor::Load(const QByteArray& raw_snapshot_json) {
     metadata << QStringLiteral("Participants: %1").arg(names.join(QStringLiteral(", ")));
   }
   metadata_label_->setText(metadata.join(QStringLiteral("\n")));
+
+  if (meeting.summary) {
+    QStringList summary_lines;
+    const auto item_text = [](const QJsonValue& value) {
+      return value.toObject().value(QStringLiteral("text")).toString();
+    };
+    const auto item_line = [&item_text](const QString& label, const QJsonValue& value) {
+      const auto ids = value.toObject().value(QStringLiteral("evidence_ids")).toArray();
+      QStringList evidence;
+      for (const auto& id : ids) {
+        evidence.append(id.toString());
+      }
+      return QStringLiteral("%1: %2 [%3]")
+          .arg(label, item_text(value), evidence.join(QStringLiteral(", ")));
+    };
+    const auto overview = meeting.summary->value(QStringLiteral("overview"));
+    if (!overview.toObject().value(QStringLiteral("text")).toString().trimmed().isEmpty()) {
+      summary_lines << item_line(QStringLiteral("Overview"), overview);
+    }
+    for (const auto& point : meeting.summary->value(QStringLiteral("key_points")).toArray()) {
+      summary_lines << item_line(QStringLiteral("Key point"), point);
+    }
+    for (const auto& task : meeting.summary->value(QStringLiteral("tasks")).toArray()) {
+      summary_lines << item_line(QStringLiteral("Task"), task);
+    }
+    for (const auto& question :
+         meeting.summary->value(QStringLiteral("open_questions")).toArray()) {
+      summary_lines << item_line(QStringLiteral("Open question"), question);
+    }
+    if (summary_lines.isEmpty()) {
+      summary_lines << QStringLiteral("Summary: not enough data");
+    }
+    summary_view_->setPlainText(summary_lines.join(QStringLiteral("\n")));
+    summary_view_->show();
+  } else {
+    summary_view_->clear();
+    summary_view_->hide();
+  }
 
   QStringList lines;
   lines.reserve(static_cast<qsizetype>(meeting.phrases.size()));

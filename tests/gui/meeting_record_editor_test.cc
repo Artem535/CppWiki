@@ -2,6 +2,8 @@
 
 #include <QApplication>
 #include <QByteArray>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QLabel>
 #include <QTextBrowser>
 #include <cstdlib>
@@ -30,6 +32,21 @@ auto MakeMeetingJson() -> QByteArray {
   meeting.state = document::MeetingLifecycleState::kCompleted;
   meeting.started_at = "2026-12-18T10:00:00.000Z";
   meeting.ended_at = std::string("2026-12-18T10:05:00.000Z");
+  meeting.summary = QJsonObject{
+      {QStringLiteral("format"), 2},
+      {QStringLiteral("overview"),
+       QJsonObject{
+           {QStringLiteral("text"), QStringLiteral("The team agreed on the plan.")},
+           {QStringLiteral("evidence_ids"), QJsonArray{QStringLiteral("e-1")}},
+       }},
+      {QStringLiteral("key_points"),
+       QJsonArray{QJsonObject{
+           {QStringLiteral("text"), QStringLiteral("Ship the report")},
+           {QStringLiteral("evidence_ids"), QJsonArray{QStringLiteral("e-1")}},
+       }}},
+      {QStringLiteral("tasks"), QJsonArray{}},
+      {QStringLiteral("open_questions"), QJsonArray{}},
+  };
   meeting.phrases = {
       document::MeetingTranscriptPhrase{.evidence_id = "e-1",
                                         .track_id = "host#1",
@@ -59,7 +76,9 @@ void TestMeetingRecordEditorRendersAndRoundTripsSnapshot() {
   auto* metadata = editor.Widget()->findChild<QLabel*>(QStringLiteral("meeting-record-metadata"));
   auto* transcript =
       editor.Widget()->findChild<QTextBrowser*>(QStringLiteral("meeting-record-transcript"));
-  Require(title != nullptr && metadata != nullptr && transcript != nullptr,
+  auto* summary =
+      editor.Widget()->findChild<QTextBrowser*>(QStringLiteral("meeting-record-summary"));
+  Require(title != nullptr && metadata != nullptr && transcript != nullptr && summary != nullptr,
           "the meeting editor should provide its display widgets");
   Require(title->text() == QStringLiteral("Weekly sync"), "the meeting title should be displayed");
   Require(metadata->text().contains(QStringLiteral("State: completed")) &&
@@ -69,6 +88,10 @@ void TestMeetingRecordEditorRendersAndRoundTripsSnapshot() {
   Require(transcript->toPlainText().contains(QStringLiteral("Dana: hello team")) &&
               transcript->toPlainText().contains(QStringLiteral("Alice: hi Dana")),
           "the transcript should be displayed in order");
+  Require(!summary->isHidden() &&
+              summary->toPlainText().contains(QStringLiteral("The team agreed on the plan.")) &&
+              summary->toPlainText().contains(QStringLiteral("Ship the report")),
+          "the stored summary should be displayed");
   Require(editor.Snapshot() == json, "the editor should preserve the raw snapshot");
 
   gui::MeetingRecordEditor invalid_editor;

@@ -313,6 +313,8 @@ auto ToString(ValidationErrorCode code) -> std::string {
       return "invalid_meeting_metadata";
     case ValidationErrorCode::kInvalidTranscriptPhrase:
       return "invalid_transcript_phrase";
+    case ValidationErrorCode::kInvalidSummary:
+      return "invalid_summary";
   }
   return "unknown_validation_error";
 }

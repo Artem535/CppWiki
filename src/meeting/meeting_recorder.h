@@ -53,6 +53,12 @@ class MeetingRecorder final {
   auto SetState(const std::string& call_id, document::MeetingLifecycleState state,
                 const std::string& reason = {}, std::string* error = nullptr) -> bool;
 
+  // Attaches a completed format-2 summary to a completed meeting. The summary's citations must
+  // resolve to stored transcript phrases. Replacing a previous summary is allowed (a successful
+  // re-run); a stale or cancelled run simply never calls this method.
+  auto SetSummary(const std::string& call_id, const QJsonObject& summary,
+                  std::string* error = nullptr) -> bool;
+
   [[nodiscard]] auto DocumentIdForCall(const std::string& call_id) const
       -> std::optional<std::string>;
 

@@ -12,9 +12,10 @@ class QWidget;
 
 namespace cppwiki::gui {
 
-// Read-only native view of a meeting record: metadata above a transcript browser. The call
-// service writes the record; this editor displays the stored snapshot (including the stable
-// evidence ids' phrases) and never reports an edit.
+// Read-only native view of a meeting record: metadata, an optional summary and a transcript
+// browser. The call service writes the record and the summary plugin attaches a completed
+// summary; this editor displays the stored snapshot (including the stable evidence ids) and never
+// reports an edit.
 class MeetingRecordEditor final : public document::DocumentKindEditor {
  public:
   explicit MeetingRecordEditor(QWidget* parent = nullptr);
@@ -29,6 +30,7 @@ class MeetingRecordEditor final : public document::DocumentKindEditor {
   QWidget* widget_ = nullptr;
   QLabel* title_label_ = nullptr;
   QLabel* metadata_label_ = nullptr;
+  QTextBrowser* summary_view_ = nullptr;
   QTextBrowser* transcript_view_ = nullptr;
   QByteArray raw_snapshot_json_;
   std::function<void()> edited_handler_;

@@ -266,6 +266,88 @@ void TestValidatorRejectsMalformedMeetingAndTranscript() {
   }
 }
 
+auto MakeValidSummary() -> QJsonObject {
+  const QJsonObject overview{
+      {QStringLiteral("text"), QStringLiteral("The team agreed on the plan.")},
+      {QStringLiteral("evidence_ids"), QJsonArray{QStringLiteral("e-1")}},
+  };
+  const QJsonObject point{
+      {QStringLiteral("text"), QStringLiteral("Ship the report")},
+      {QStringLiteral("evidence_ids"), QJsonArray{QStringLiteral("e-2")}},
+  };
+  const QJsonObject task{
+      {QStringLiteral("text"), QStringLiteral("Send the report")},
+      {QStringLiteral("evidence_ids"), QJsonArray{QStringLiteral("e-1")}},
+      {QStringLiteral("meeting"), false},
+      {QStringLiteral("date"), QStringLiteral("2026-12-19")},
+      {QStringLiteral("time"), QStringLiteral("10:00")},
+  };
+  const QJsonObject question{
+      {QStringLiteral("text"), QStringLiteral("Who reviews the report?")},
+      {QStringLiteral("evidence_ids"), QJsonArray{QStringLiteral("e-2")}},
+  };
+  return QJsonObject{
+      {QStringLiteral("format"), 2},
+      {QStringLiteral("overview"), overview},
+      {QStringLiteral("key_points"), QJsonArray{point}},
+      {QStringLiteral("tasks"), QJsonArray{task}},
+      {QStringLiteral("open_questions"), QJsonArray{question}},
+  };
+}
+
+void TestSummaryRoundTripAndCitationValidation() {
+  auto meeting = MakeValidMeeting();
+  meeting.state = document::MeetingLifecycleState::kCompleted;
+  meeting.ended_at = "2026-12-18T10:05:00.000Z";
+  meeting.summary = MakeValidSummary();
+  const auto json = document::SerializeMeetingDocument(meeting);
+  const auto validation = document::ValidateMeetingSnapshotJson(json);
+  Require(!validation.error, "a summary with resolvable citations should validate");
+
+  document::MeetingDocument parsed;
+  std::string error;
+  Require(document::ParseMeetingDocument(
+              std::string_view(json.constData(), static_cast<std::size_t>(json.size())), &parsed,
+              &error),
+          "a meeting with a summary should parse: " + error);
+  Require(parsed.summary.has_value(), "the summary should round-trip");
+  Require(parsed.summary->value(QStringLiteral("overview"))
+                  .toObject()
+                  .value(QStringLiteral("text"))
+                  .toString() == "The team agreed on the plan.",
+          "the summary overview should round-trip");
+  Require(document::MeetingPlainTextFromSnapshot(json).find("Summary: The team agreed") !=
+              std::string::npos,
+          "plain text should include the summary");
+
+  auto bad = MakeValidSummary();
+  auto overview = bad.value(QStringLiteral("overview")).toObject();
+  overview.insert(QStringLiteral("evidence_ids"), QJsonArray{QStringLiteral("missing")});
+  bad.insert(QStringLiteral("overview"), overview);
+  Require(!document::ValidateMeetingSummary(parsed, bad, &error) &&
+              error.find("not in its transcript") != std::string::npos,
+          "a summary citation that does not resolve to a stored phrase should be rejected");
+
+  auto empty_with_citations = MakeValidSummary();
+  auto empty_overview = empty_with_citations.value(QStringLiteral("overview")).toObject();
+  empty_overview.insert(QStringLiteral("text"), QString());
+  empty_overview.insert(QStringLiteral("evidence_ids"), QJsonArray{QStringLiteral("e-1")});
+  empty_with_citations.insert(QStringLiteral("overview"), empty_overview);
+  Require(!document::ValidateMeetingSummary(parsed, empty_with_citations, &error),
+          "an empty overview must not carry citations");
+
+  auto object = QJsonDocument::fromJson(json).object();
+  object.insert(QStringLiteral("summary"), MakeValidSummary());
+  auto meeting_object = object.value(QStringLiteral("meeting")).toObject();
+  meeting_object.insert(QStringLiteral("state"), QStringLiteral("recording"));
+  meeting_object.remove(QStringLiteral("ended_at"));
+  object.insert(QStringLiteral("meeting"), meeting_object);
+  const auto recording_result = ValidateObject(object);
+  Require(recording_result.error &&
+              recording_result.error->code == document::ValidationErrorCode::kInvalidSummary,
+          "a recording meeting should not carry a summary");
+}
+
 void TestMeetingKindIsRegisteredInTheDefaultRegistry() {
   const auto& registry = document::DocumentKindRegistry::Default();
   const auto* descriptor = registry.Find(document::DocumentKind::kMeeting);
@@ -284,6 +366,7 @@ int main() {
   TestRoundTripPreservesPhrasesAndEvidenceIds();
   TestEmptyMeetingSnapshotIsValid();
   TestValidatorRejectsMalformedMeetingAndTranscript();
+  TestSummaryRoundTripAndCitationValidation();
   TestMeetingKindIsRegisteredInTheDefaultRegistry();
   std::cout << "meeting document tests passed\n";
   return EXIT_SUCCESS;

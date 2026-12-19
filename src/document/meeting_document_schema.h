@@ -2,6 +2,7 @@
 #define CPPWIKI_SRC_DOCUMENT_MEETING_DOCUMENT_SCHEMA_H_
 
 #include <QByteArray>
+#include <QJsonObject>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -54,6 +55,8 @@ struct MeetingDocument {
   std::optional<std::string> ended_at;
   std::optional<std::string> error;
   std::vector<MeetingTranscriptPhrase> phrases;
+  // Format-2 summary produced by the summary pipeline. Absent until a summary run succeeds.
+  std::optional<QJsonObject> summary;
 };
 
 // Sorts phrases into the canonical transcript order: start time, end time, track, evidence id.
@@ -65,6 +68,11 @@ void SortMeetingPhrases(std::vector<MeetingTranscriptPhrase>* phrases);
 // ValidateMeetingSnapshotJson().
 [[nodiscard]] auto ParseMeetingDocument(std::string_view snapshot_json, MeetingDocument* document,
                                         std::string* error) -> bool;
+
+// Validates a format-2 summary against the meeting's transcript: shape and limits, unique
+// evidence ids, and every cited id must resolve to a stored phrase.
+[[nodiscard]] auto ValidateMeetingSummary(const MeetingDocument& document,
+                                          const QJsonObject& summary, std::string* error) -> bool;
 
 // Seed content of a new meeting record: no phrases and no participants yet.
 [[nodiscard]] auto MakeEmptyMeetingSnapshot(std::string_view document_id, std::string_view title)

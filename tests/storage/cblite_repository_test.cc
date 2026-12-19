@@ -1,5 +1,7 @@
 #include <spdlog/spdlog.h>
 
+#include <QJsonArray>
+#include <QJsonObject>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -669,6 +671,21 @@ auto TestCbliteRepositoryMeetingRecorderRoundTrip() -> void {
     Require(recorder.SetState("call-cblite", cppwiki::document::MeetingLifecycleState::kCompleted,
                               {}, &error),
             "the CBLite meeting should complete");
+    Require(recorder.SetSummary(
+                "call-cblite",
+                QJsonObject{
+                    {QStringLiteral("format"), 2},
+                    {QStringLiteral("overview"),
+                     QJsonObject{
+                         {QStringLiteral("text"), QStringLiteral("Discussed CBLite")},
+                         {QStringLiteral("evidence_ids"), QJsonArray{QStringLiteral("e-cblite")}},
+                     }},
+                    {QStringLiteral("key_points"), QJsonArray{}},
+                    {QStringLiteral("tasks"), QJsonArray{}},
+                    {QStringLiteral("open_questions"), QJsonArray{}},
+                },
+                &error),
+            "the CBLite meeting summary should persist");
     const auto id = recorder.DocumentIdForCall("call-cblite");
     Require(id.has_value(), "the recorder should map the call");
     document_id = *id;
@@ -687,6 +704,11 @@ auto TestCbliteRepositoryMeetingRecorderRoundTrip() -> void {
             "the CBLite meeting should keep its completed state");
     Require(parsed.phrases.size() == 1 && parsed.phrases[0].evidence_id == "e-cblite",
             "the CBLite transcript should keep its phrase and evidence id");
+    Require(parsed.summary.has_value() && parsed.summary->value(QStringLiteral("overview"))
+                                                  .toObject()
+                                                  .value(QStringLiteral("text"))
+                                                  .toString() == "Discussed CBLite",
+            "the CBLite meeting should keep its stored summary");
     const auto values = repository->ListPagePropertyValues("engineering", document_id);
     Require(!values.error && !values.values.empty(),
             "the CBLite meeting typed properties should survive a reopen");
