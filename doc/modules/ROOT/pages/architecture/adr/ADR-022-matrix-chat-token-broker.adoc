@@ -69,6 +69,12 @@ Configuration lives in the `matrix` section of `config/server.yaml` (or the corr
 the environment. The endpoint is disabled until `matrix.enabled` is true and the MAS admin
 client, MAS URL, homeserver URL and server name are configured.
 
+The response also carries a `sessionId`. When a token has an `expiresAt`, the desktop schedules
+a broker refresh before expiry. When the CppWiki session signs out, the desktop calls the
+matching authenticated `POST /api/v1/chat/matrix-token/revoke` endpoint with that `sessionId`;
+the server verifies that the MAS personal session belongs to the current user before revoking
+it. The stored local Matrix account/keychain entry and Matrix device cleanup remain follow-ups.
+
 == Consequences
 
 === Positive
@@ -88,8 +94,11 @@ client, MAS URL, homeserver URL and server name are configured.
 * The mapping relies on Authentik `preferred_username` matching the MAS localpart; installations
   with different mapping rules need an explicit mapping configuration or a lookup by another
   stable link attribute.
-* Personal-session expiry, revocation on CppWiki sign-out, matrix token refresh and device
-  cleanup are follow-ups. With `token_expires_in_seconds: 0`, a token lives until revoked.
+* Personal-session expiry and refresh are handled by the desktop timer; sign-out revokes the
+  known `sessionId` when the CppWiki sign-out signal arrives. With
+  `token_expires_in_seconds: 0`, a token lives until revoked. Local keychain/account cleanup,
+  device cleanup and revoking all sessions if the desktop loses its stored `sessionId` remain
+  follow-ups.
 * Only MAS/Synapse standard token introspection and Admin API availability are assumed; the
   endpoint must be revisited if MAS changes the admin API.
 * LiveKit call tokens will follow the same server-side pattern (issue from the authenticated

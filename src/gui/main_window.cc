@@ -304,9 +304,7 @@ void MainWindow::SetContext(AppContext* context) {
     if (context_->auth_session_manager != nullptr) {
       connect(context_->auth_session_manager, &auth::AuthSessionManager::accessTokenChanged,
               matrix_page, [matrix_page](const QString& access_token) {
-                if (!access_token.trimmed().isEmpty()) {
-                  matrix_page->RequestBrokerToken();
-                }
+                matrix_page->HandleAuthTokenChanged(access_token);
               });
     }
   }

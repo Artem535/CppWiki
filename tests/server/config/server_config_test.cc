@@ -168,6 +168,10 @@ matrix:
           "static config must contain the matrix token handler");
   Require(yaml.find("path: /api/v1/chat/matrix-token") != std::string::npos,
           "static config must contain the matrix token handler path");
+  Require(yaml.find("handler-matrix-token-revoke:") != std::string::npos,
+          "static config must contain the matrix token revoke handler");
+  Require(yaml.find("path: /api/v1/chat/matrix-token/revoke") != std::string::npos,
+          "static config must contain the matrix token revoke path");
 
   std::filesystem::remove(config_path);
 }

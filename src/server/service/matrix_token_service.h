@@ -24,6 +24,7 @@ struct MatrixTokenResult final {
   std::string device_id;
   std::string access_token;
   std::optional<std::string> expires_at;
+  std::string session_id;
 };
 
 // Server-side token broker for Matrix (issue #282 follow-up). After the desktop has authenticated
@@ -41,6 +42,10 @@ class MatrixTokenService final {
   // `device_id` may be empty; the server then generates an allowed Matrix device id.
   [[nodiscard]] auto IssueToken(const std::string& username, const std::string& device_id) const
       -> MatrixTokenResult;
+
+  // Revokes a personal session created by IssueToken, after checking that it acts on behalf of
+  // the currently authenticated user.
+  void RevokeToken(const std::string& username, const std::string& session_id) const;
 
  private:
   [[nodiscard]] auto GetAdminAccessToken() const -> std::string;

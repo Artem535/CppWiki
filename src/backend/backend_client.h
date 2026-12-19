@@ -39,6 +39,7 @@ struct MatrixTokenResult final {
   QString device_id;
   QString access_token;
   QString expires_at;
+  QString session_id;
 };
 
 using MatrixTokenCallback =
@@ -54,6 +55,8 @@ class BackendClient final : public QObject {
   void RefreshHealth();
   void SetAccessToken(QString access_token);
   void RequestMatrixToken(const QString& device_id, MatrixTokenCallback callback);
+  void RevokeMatrixToken(const QString& session_id,
+                         std::function<void(bool success, QString message)> callback);
   [[nodiscard]] auto HasAccessToken() const -> bool;
   void CreateWorkspace(const QString& workspace_id,
                        std::function<void(bool success, QString message)> callback);
@@ -113,6 +116,9 @@ class BackendClient final : public QObject {
   QNetworkReply* presence_reply_ = nullptr;
   QNetworkReply* sync_bootstrap_reply_ = nullptr;
   QString access_token_;
+  // Last non-empty CppWiki token, used only so a Matrix session can still be revoked while the
+  // sign-out signal has already cleared access_token_.
+  QString last_access_token_;
   QString base_url_;
   QString active_document_id_;
   QString demo_collaboration_user_id_;

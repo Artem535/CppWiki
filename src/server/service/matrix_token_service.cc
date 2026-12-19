@@ -181,10 +181,15 @@ auto MatrixTokenService::IssueToken(const std::string& username, const std::stri
   }
 
   const auto json = userver::formats::json::FromString(response->body());
-  const auto& attributes = json["data"]["attributes"];
+  const auto& data = json["data"];
+  const auto& attributes = data["attributes"];
   const auto access_token = attributes["access_token"].As<std::string>("");
   if (access_token.empty()) {
     throw std::runtime_error("MAS personal-session response did not contain an access token");
+  }
+  const auto session_id = data["id"].As<std::string>("");
+  if (session_id.empty()) {
+    throw std::runtime_error("MAS personal-session response did not contain a session id");
   }
 
   MatrixTokenResult result;
@@ -192,11 +197,57 @@ auto MatrixTokenService::IssueToken(const std::string& username, const std::stri
   result.user_id = "@" + username + ":" + config_.server_name;
   result.device_id = device;
   result.access_token = access_token;
+  result.session_id = session_id;
   const auto expires_at = attributes["expires_at"];
   if (!expires_at.IsMissing() && expires_at.IsString()) {
     result.expires_at = expires_at.As<std::string>();
   }
   return result;
+}
+
+void MatrixTokenService::RevokeToken(const std::string& username,
+                                     const std::string& session_id) const {
+  if (!IsConfigured()) {
+    throw std::runtime_error("Matrix token broker is not configured");
+  }
+  if (username.empty() || session_id.empty()) {
+    throw std::invalid_argument("Authenticated username and sessionId are required");
+  }
+
+  const auto admin_token = GetAdminAccessToken();
+  const auto mas_user_id = FindMasUserId(admin_token, username);
+
+  const auto session_url =
+      config_.mas_url + "/api/admin/v1/personal-sessions/" + PercentEncode(session_id);
+  const auto session_response =
+      http_client_.CreateRequest()
+          .get(session_url)
+          .headers({{"Accept", "application/json"}, {"Authorization", "Bearer " + admin_token}})
+          .timeout(kRequestTimeout)
+          .SetDestinationMetricName("mas-admin-personal-session-get")
+          .perform();
+  if (!session_response->IsOk()) {
+    throw std::runtime_error("MAS personal-session lookup returned HTTP " +
+                             std::to_string(static_cast<int>(session_response->status_code())));
+  }
+  const auto session_json = userver::formats::json::FromString(session_response->body());
+  const auto actor_user_id =
+      session_json["data"]["attributes"]["actor_user_id"].As<std::string>("");
+  if (actor_user_id != mas_user_id) {
+    throw std::runtime_error("MAS personal session does not belong to the authenticated user");
+  }
+
+  const auto response =
+      http_client_.CreateRequest()
+          .post(session_url + "/revoke")
+          .headers({{"Accept", "application/json"}, {"Authorization", "Bearer " + admin_token}})
+          .timeout(kRequestTimeout)
+          .SetDestinationMetricName("mas-admin-personal-session-revoke")
+          .perform();
+  if (!response->IsOk()) {
+    throw std::runtime_error("MAS personal-session revoke returned HTTP " +
+                             std::to_string(static_cast<int>(response->status_code())));
+  }
 }
 
 }  // namespace cppwiki::server::service

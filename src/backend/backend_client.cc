@@ -233,7 +233,9 @@ void BackendClient::SetAccessToken(QString access_token) {
   if (access_token_ == access_token) {
     return;
   }
-
+  if (!access_token.isEmpty()) {
+    last_access_token_ = access_token;
+  }
   access_token_ = std::move(access_token);
   RefreshSyncBootstrap();
 }
@@ -292,6 +294,50 @@ void BackendClient::RequestMatrixToken(const QString& device_id, MatrixTokenCall
 
 auto BackendClient::HasAccessToken() const -> bool {
   return !access_token_.trimmed().isEmpty();
+}
+
+void BackendClient::RevokeMatrixToken(const QString& session_id,
+                                      std::function<void(bool success, QString message)> callback) {
+  if (!enabled_ || base_url_.trimmed().isEmpty() || session_id.trimmed().isEmpty()) {
+    callback(false, QStringLiteral("No active CppWiki session is available for Matrix revoke."));
+    return;
+  }
+  const QString bearer = access_token_.trimmed().isEmpty() ? last_access_token_ : access_token_;
+  if (bearer.trimmed().isEmpty()) {
+    callback(false, QStringLiteral("No active CppWiki session is available for Matrix revoke."));
+    return;
+  }
+
+  auto* reply = network_manager_->post(
+      MakeRequest(QUrl{ApiUrl(QStringLiteral("/api/v1/chat/matrix-token/revoke"))},
+                  kLockRequestTimeoutMs, bearer),
+      QJsonDocument(QJsonObject{{QStringLiteral("sessionId"), session_id}})
+          .toJson(QJsonDocument::Compact));
+
+  connect(reply, &QNetworkReply::finished, this, [reply, callback = std::move(callback)]() mutable {
+    const auto error_text = ReplyErrorText(reply);
+    const auto payload = ParseJsonObject(reply);
+    reply->deleteLater();
+
+    const auto backend_message = payload.value(QStringLiteral("error"))
+                                     .toObject()
+                                     .value(QStringLiteral("message"))
+                                     .toString()
+                                     .trimmed();
+    if (!error_text.isEmpty()) {
+      callback(false, backend_message.isEmpty()
+                          ? QStringLiteral("Matrix token revoke failed: %1").arg(error_text)
+                          : backend_message);
+      return;
+    }
+    if (!payload.value(QStringLiteral("ok")).toBool()) {
+      callback(false, backend_message.isEmpty()
+                          ? QStringLiteral("Matrix token revoke was rejected.")
+                          : backend_message);
+      return;
+    }
+    callback(true, QString());
+  });
 }
 
 void BackendClient::CreateWorkspace(const QString& workspace_id,

@@ -41,7 +41,8 @@ class MatrixChatPage final : public QWidget {
   // authenticated session, RequestBrokerToken() asks it for a Matrix token and immediately
   // assumes that identity. The manual password / SSO controls remain as fallbacks.
   void SetBackendClient(backend::BackendClient* backend);
-  void RequestBrokerToken();
+  void RequestBrokerToken(bool force = false);
+  void HandleAuthTokenChanged(const QString& access_token);
 
  private:
   void Connect();
@@ -73,6 +74,7 @@ class MatrixChatPage final : public QWidget {
   QList<QMetaObject::Connection> room_connections_;
   backend::BackendClient* backend_client_ = nullptr;
   bool broker_request_in_flight_ = false;
+  QString broker_session_id_;
   std::uint64_t connection_generation_ = 0;
 };
 

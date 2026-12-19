@@ -65,6 +65,7 @@ auto RegisterCppWikiComponents(userver::components::ComponentList& component_lis
   component_list.Append<handlers::AiHandler>();
   component_list.Append<MatrixConfigComponent>();
   component_list.Append<handlers::MatrixTokenHandler>();
+  component_list.Append<handlers::MatrixTokenRevokeHandler>();
 
   static const auto kAuthCheckerRegistration =
       (userver::server::handlers::auth::RegisterAuthCheckerFactory<AuthCheckerFactory>(), true);

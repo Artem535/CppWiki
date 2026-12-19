@@ -130,6 +130,7 @@ struct ComponentsConfig final {
   rfl::Rename<"handler-protected-page", ProtectedHandlerConfig> handler_protected_page;
   rfl::Rename<"handler-ai-chat", ProtectedHandlerConfig> handler_ai_chat;
   rfl::Rename<"handler-matrix-token", ProtectedHandlerConfig> handler_matrix_token;
+  rfl::Rename<"handler-matrix-token-revoke", ProtectedHandlerConfig> handler_matrix_token_revoke;
   rfl::Rename<"sync-config", SyncBootstrapComponentConfig> sync_config{};
   rfl::Rename<"ai-config", AiConfigComponentConfig> ai_config{};
   rfl::Rename<"matrix-config", MatrixConfigComponentConfig> matrix_config{};
@@ -272,6 +273,8 @@ auto MakeStaticConfig(const std::string& host, std::uint16_t port, const std::st
       .handler_ai_chat = MakeProtectedHandler("/api/v1/ai/chat", "POST", auth_config),
       .handler_matrix_token =
           MakeProtectedHandler("/api/v1/chat/matrix-token", "POST", auth_config),
+      .handler_matrix_token_revoke =
+          MakeProtectedHandler("/api/v1/chat/matrix-token/revoke", "POST", auth_config),
       .sync_config = MakeSyncBootstrapConfig(sync_config),
       .ai_config = MakeAiConfig(ai_config),
       .matrix_config = MakeMatrixConfig(matrix_config),

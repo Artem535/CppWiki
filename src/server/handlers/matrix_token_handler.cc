@@ -72,4 +72,56 @@ auto MatrixTokenHandler::HandleRequestJsonThrow(
   }
 }
 
+MatrixTokenRevokeHandler::MatrixTokenRevokeHandler(
+    const userver::components::ComponentConfig& config,
+    const userver::components::ComponentContext& context)
+    : HttpHandlerJsonBase(config, context),
+      matrix_token_service_(
+          context.FindComponent<components::MatrixConfigComponent>().MakeService()) {}
+
+auto MatrixTokenRevokeHandler::HandleRequestJsonThrow(
+    const userver::server::http::HttpRequest& request,
+    const userver::formats::json::Value& request_body,
+    userver::server::request::RequestContext& context) const -> userver::formats::json::Value {
+  auto& response = request.GetHttpResponse();
+  PrepareJsonResponse(request, "POST, OPTIONS");
+
+  if (!matrix_token_service_.IsConfigured()) {
+    response.SetStatus(userver::server::http::HttpStatus::kServiceUnavailable);
+    return dto::MakeErrorEnvelopeJson(
+        dto::kApiVersion,
+        dto::ErrorDto{"matrix_token_broker_not_configured",
+                      "The Matrix token broker is not configured on the server."});
+  }
+
+  const auto* principal =
+      context.GetDataOptional<middleware::JwtPrincipal>(middleware::kJwtPrincipalContextKey);
+  if (principal == nullptr) {
+    response.SetStatus(userver::server::http::HttpStatus::kUnauthorized);
+    return dto::MakeErrorEnvelopeJson(
+        dto::kApiVersion, dto::ErrorDto{"unauthenticated", "Authenticated session is required."});
+  }
+
+  const auto parsed = dto::ParseJsonBody<dto::MatrixTokenRevokeRequestDto>(request_body);
+  if (!parsed || parsed->session_id.get().empty()) {
+    response.SetStatus(userver::server::http::HttpStatus::kBadRequest);
+    return dto::MakeErrorEnvelopeJson(
+        dto::kApiVersion, dto::ErrorDto{"invalid_request", "Expected JSON body with sessionId."});
+  }
+
+  try {
+    matrix_token_service_.RevokeToken(principal->preferred_username, parsed->session_id.get());
+    return dto::MakeSuccessEnvelopeJson(dto::kApiVersion, dto::MatrixTokenRevokeResultDto{});
+  } catch (const std::invalid_argument& exception) {
+    response.SetStatus(userver::server::http::HttpStatus::kBadRequest);
+    return dto::MakeErrorEnvelopeJson(dto::kApiVersion,
+                                      dto::ErrorDto{"invalid_request", exception.what()});
+  } catch (const std::exception& exception) {
+    spdlog::error("Matrix token revoke failed: {}", exception.what());
+    response.SetStatus(userver::server::http::HttpStatus::kBadGateway);
+    return dto::MakeErrorEnvelopeJson(
+        dto::kApiVersion, dto::ErrorDto{"matrix_token_revoke_failed", exception.what()});
+  }
+}
+
 }  // namespace cppwiki::server::handlers
