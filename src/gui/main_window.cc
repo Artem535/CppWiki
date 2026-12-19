@@ -45,7 +45,9 @@
 #include "gui/presence_strip_widget.h"
 #include "gui/properties_strip_widget.h"
 #include "gui/settings_dialog.h"
+#include "gui/unified_search_dialog.h"
 #include "gui/workspace_rail_widget.h"
+#include "plugins/host.h"
 #include "sync/sync_service.h"
 
 namespace cppwiki {
@@ -254,9 +256,8 @@ void MainWindow::ApplyStylesheetToSafeDescendants(AccentColor accent_color) {
   current_accent_color_ = accent_color;
   for (auto* target :
        {static_cast<QWidget*>(workspace_rail_), static_cast<QWidget*>(presence_strip_widget_),
-        static_cast<QWidget*>(properties_strip_widget_),
-        static_cast<QWidget*>(edit_mode_label_), static_cast<QWidget*>(save_state_label_),
-        static_cast<QWidget*>(document_tools_toolbar_),
+        static_cast<QWidget*>(properties_strip_widget_), static_cast<QWidget*>(edit_mode_label_),
+        static_cast<QWidget*>(save_state_label_), static_cast<QWidget*>(document_tools_toolbar_),
         static_cast<QWidget*>(backend_refresh_button_), document_status_widget_,
         backend_status_widget_, sync_status_widget_, sync_conflicts_widget_,
         current_sidebar_widget_, current_content_widget_}) {
@@ -392,6 +393,16 @@ void MainWindow::CreateInitialPage() {
   UpdateDocumentStatus(QStringLiteral("Document: ready"), false);
   UpdateCollaborationStatus(QStringLiteral("Collab: idle"),
                             QStringLiteral("Open a document to negotiate editing access."), false);
+}
+
+void MainWindow::OpenUnifiedSearch() {
+  if (context_ == nullptr || context_->plugin_host == nullptr) {
+    return;
+  }
+  auto* dialog = new gui::UnifiedSearchDialog(
+      [host = context_->plugin_host](std::string_view query) { return host->Search(query); }, this);
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  dialog->open();
 }
 
 void MainWindow::ShowSettingsDialog() {
@@ -594,6 +605,10 @@ void MainWindow::BuildUi() {
     }
   });
 
+  search_action_ = new QAction(QStringLiteral("Search..."), this);
+  search_action_->setObjectName(QStringLiteral("unifiedSearchAction"));
+  connect(search_action_, &QAction::triggered, this, &MainWindow::OpenUnifiedSearch);
+
   backend_refresh_button_ = new QToolButton(this);
   backend_refresh_button_->setObjectName(QStringLiteral("statusLineButton"));
   // Bundled icon, not QIcon::fromTheme() -- see gui/workspace_rail_widget.cc's comment and
@@ -705,6 +720,8 @@ void MainWindow::BuildUi() {
   file_menu_button_->setMenu(file_menu_);
   file_menu_button_->setPopupMode(QToolButton::InstantPopup);
   document_tools_toolbar_->addWidget(file_menu_button_);
+  document_tools_toolbar_->addSeparator();
+  document_tools_toolbar_->addAction(search_action_);
   // Always visible (issue #102 follow-up): Import no longer depends on a document being open,
   // so unlike the old two-flat-buttons layout, there's no state where the toolbar has nothing
   // useful to show. Export's own visibility inside the File menu is still gated per-document by

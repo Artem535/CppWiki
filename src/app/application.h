@@ -30,6 +30,10 @@ namespace cppwiki::auth {
 class AiApiKeyStore;
 }  // namespace cppwiki::auth
 
+namespace cppwiki::storage {
+class RepositoryDocumentAccess;
+}  // namespace cppwiki::storage
+
 namespace cppwiki {
 
 struct PrompterKeyCache;
@@ -53,6 +57,7 @@ class Application final {
   std::unique_ptr<backend::BackendClient> backend_client_;
   std::unique_ptr<sync::SyncService> document_sync_service_;
   std::unique_ptr<plugins::ThreadExecutor> plugin_executor_;
+  std::unique_ptr<storage::RepositoryDocumentAccess> document_access_;
   std::unique_ptr<plugins::PluginHost> plugin_host_;
   std::shared_ptr<meeting::MeetingRecorder> meeting_recorder_;
   std::unique_ptr<auth::AiApiKeyStore> prompter_key_store_;

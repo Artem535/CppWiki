@@ -141,7 +141,10 @@ unchanged and never emits edits.
 
 `MeetingPlainTextFromSnapshot()` renders the title, call/state/timestamps, participants and
 `[start-end] speaker: text` lines in transcript order for future search/LLM consumers. The
-`DocumentKindDescriptor::plain_text` field is where a search provider can find that extractor.
+`DocumentKindDescriptor::plain_text` field is where the host's search-oriented
+`DocumentAccess::ListDocuments()` obtains that extractor; the wiki full-text provider consumes it
+through the scoped facade (xref:architecture/Wiki_Search_Plugin.adoc[Wiki full-text search
+plugin]).
 
 == Build and harness
 
