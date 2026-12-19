@@ -646,6 +646,7 @@ if (CPPWIKI_BUILD_SERVER)
             server/service/ai_chat_service.h
             server/service/matrix_token_service.cc
             server/service/matrix_token_service.h
+            server/service/http_status.h
             server/service/lock_service.cc
             server/service/lock_service.h
             server/service/presence_service.cc

@@ -78,6 +78,28 @@ libQuotient connection, which performs a best-effort Matrix `/logout` and remove
 keychain entry, account settings and local database; a fallback cleanup runs if that logout
 fails.
 
+== Deployment record
+
+The first live stand is deployed on `psy`:
+
+* Synapse: `https://matrix.cppwiki.ru`, with `server_name: matrix.cppwiki.ru`.
+* MAS: `https://mas.cppwiki.ru`, with `public_base` and OIDC issuer set to that URL and an
+  Authentik upstream provider configured for the `mas` application.
+* `cppwiki_server` broker configuration: `mas_url: https://mas.cppwiki.ru`,
+  `homeserver_url: https://matrix.cppwiki.ru`, `server_name: matrix.cppwiki.ru`.
+* Caddy routes `/_matrix/client/*/{login,logout,refresh}` to MAS and the rest of the Matrix
+  client API to Synapse.
+
+Live validation covered: a real Authentik JWT (`aud: cpp-wiki`, `preferred_username:
+matrix-test`) -> broker -> MAS Admin API personal session -> Synapse token -> room creation ->
+libQuotient `assumeIdentity()`/`/sync`/send -> broker revoke. Two operational details matter:
+
+* MAS returns `201 Created` for personal-session creation and may return `204 No Content` for
+  revoke; the broker must accept the full 2xx range, not only `IsOk()` (HTTP 200).
+* Synapse caches MAS token-introspection results for up to two minutes, so a revoked token can
+  still be accepted by Synapse until that cache entry expires. MAS introspection itself reports
+  `active: false` immediately.
+
 == Consequences
 
 === Positive

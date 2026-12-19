@@ -12,6 +12,7 @@
 #include "core/constants.h"
 #include "server/config/runtime_config.h"
 #include "server/dto/matrix_token_response.h"
+#include "server/service/http_status.h"
 
 namespace {
 
@@ -196,6 +197,19 @@ auto TestMatrixTokenResultDtoIncludesSessionId() -> void {
       "matrix token result must expose the homeserver url");
 }
 
+auto TestMatrixBrokerAcceptsCreatedAndNoContent() -> void {
+  using cppwiki::server::service::IsSuccessfulHttpStatus;
+
+  Require(IsSuccessfulHttpStatus(200), "200 OK must be treated as success");
+  Require(IsSuccessfulHttpStatus(201),
+          "201 Created must be treated as success (MAS creates personal sessions this way)");
+  Require(IsSuccessfulHttpStatus(204),
+          "204 No Content must be treated as success (MAS may revoke personal sessions this way)");
+  Require(!IsSuccessfulHttpStatus(199), "non-2xx statuses must not be treated as success");
+  Require(!IsSuccessfulHttpStatus(300), "redirects must not be treated as success");
+  Require(!IsSuccessfulHttpStatus(401), "401 must not be treated as success");
+}
+
 auto TestStaticConfigGeneration() -> void {
   cppwiki::server::config::RuntimeConfig cfg =
       cppwiki::server::config::RuntimeConfig::FromDefaults();
@@ -247,6 +261,7 @@ auto main() -> int {
   TestRuntimeConfigAiSectionFromYaml();
   TestRuntimeConfigMatrixSectionFromYaml();
   TestMatrixTokenResultDtoIncludesSessionId();
+  TestMatrixBrokerAcceptsCreatedAndNoContent();
   TestStaticConfigGeneration();
 
   spdlog::info("cppwiki_server_config_tests passed");

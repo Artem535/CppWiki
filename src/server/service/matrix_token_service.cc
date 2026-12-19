@@ -12,6 +12,8 @@
 #include <userver/formats/json/serialize.hpp>
 #include <userver/utils/boost_uuid4.hpp>
 
+#include "server/service/http_status.h"
+
 namespace cppwiki::server::service {
 
 namespace {
@@ -64,6 +66,11 @@ auto MakeDeviceId() -> std::string {
   return "cppwiki-" + userver::utils::ToString(userver::utils::generators::GenerateBoostUuid());
 }
 
+template <typename Response>
+auto IsSuccessful(const Response& response) -> bool {
+  return IsSuccessfulHttpStatus(static_cast<int>(response->status_code()));
+}
+
 auto RequireAccessToken(const userver::formats::json::Value& json) -> std::string {
   const auto token = json["access_token"].As<std::string>("");
   if (token.empty()) {
@@ -99,7 +106,7 @@ auto MatrixTokenService::GetAdminAccessToken() const -> std::string {
           .timeout(kRequestTimeout)
           .SetDestinationMetricName("mas-admin-token")
           .perform();
-  if (!response->IsOk()) {
+  if (!IsSuccessful(response)) {
     throw std::runtime_error("MAS token endpoint returned HTTP " +
                              std::to_string(static_cast<int>(response->status_code())));
   }
@@ -115,7 +122,7 @@ auto MatrixTokenService::FindMasUserId(const std::string& admin_token,
           .timeout(kRequestTimeout)
           .SetDestinationMetricName("mas-admin-users")
           .perform();
-  if (!response->IsOk()) {
+  if (!IsSuccessful(response)) {
     throw std::runtime_error("MAS user lookup returned HTTP " +
                              std::to_string(static_cast<int>(response->status_code())));
   }
@@ -175,7 +182,7 @@ auto MatrixTokenService::IssueToken(const std::string& username, const std::stri
                             .timeout(kRequestTimeout)
                             .SetDestinationMetricName("mas-admin-personal-session")
                             .perform();
-  if (!response->IsOk()) {
+  if (!IsSuccessful(response)) {
     throw std::runtime_error("MAS personal-session request returned HTTP " +
                              std::to_string(static_cast<int>(response->status_code())));
   }
@@ -226,7 +233,7 @@ void MatrixTokenService::RevokeToken(const std::string& username,
           .timeout(kRequestTimeout)
           .SetDestinationMetricName("mas-admin-personal-session-get")
           .perform();
-  if (!session_response->IsOk()) {
+  if (!IsSuccessful(session_response)) {
     throw std::runtime_error("MAS personal-session lookup returned HTTP " +
                              std::to_string(static_cast<int>(session_response->status_code())));
   }
@@ -244,7 +251,7 @@ void MatrixTokenService::RevokeToken(const std::string& username,
           .timeout(kRequestTimeout)
           .SetDestinationMetricName("mas-admin-personal-session-revoke")
           .perform();
-  if (!response->IsOk()) {
+  if (!IsSuccessful(response)) {
     throw std::runtime_error("MAS personal-session revoke returned HTTP " +
                              std::to_string(static_cast<int>(response->status_code())));
   }
