@@ -36,6 +36,7 @@
 #include "backend/backend_client.h"
 #include "core/constants.h"
 #include "core/qt_string.h"
+#include "gui/chat_page.h"
 #include "gui/coming_soon_widget.h"
 #include "gui/document_file_exchange.h"
 #include "gui/main_window_helpers.h"
@@ -254,12 +255,11 @@ void MainWindow::ApplyStylesheetToSafeDescendants(AccentColor accent_color) {
   current_accent_color_ = accent_color;
   for (auto* target :
        {static_cast<QWidget*>(workspace_rail_), static_cast<QWidget*>(presence_strip_widget_),
-        static_cast<QWidget*>(properties_strip_widget_),
-        static_cast<QWidget*>(edit_mode_label_), static_cast<QWidget*>(save_state_label_),
-        static_cast<QWidget*>(document_tools_toolbar_),
+        static_cast<QWidget*>(properties_strip_widget_), static_cast<QWidget*>(edit_mode_label_),
+        static_cast<QWidget*>(save_state_label_), static_cast<QWidget*>(document_tools_toolbar_),
         static_cast<QWidget*>(backend_refresh_button_), document_status_widget_,
         backend_status_widget_, sync_status_widget_, sync_conflicts_widget_,
-        current_sidebar_widget_, current_content_widget_}) {
+        current_sidebar_widget_, current_content_widget_, chat_page_}) {
     if (target != nullptr) {
       ApplyApplicationStylesheet(target, accent_color);
     }
@@ -669,6 +669,8 @@ void MainWindow::BuildUi() {
 
   mode_stack_ = new QStackedWidget(root_widget);
   mode_stack_->addWidget(shell_widget_);
+  chat_page_ = new gui::ChatPage(mode_stack_);
+  mode_stack_->addWidget(chat_page_);
   ai_chat_page_ = new gui::ComingSoonWidget(
       QStringLiteral("AI Chat"),
       QStringLiteral("Coming soon: a conversational surface that can read, search and edit "
@@ -734,6 +736,9 @@ void MainWindow::HandleModeSelected(gui::WorkspaceRailWidget::Mode mode) {
   switch (mode) {
     case gui::WorkspaceRailWidget::Mode::kDocuments:
       mode_stack_->setCurrentWidget(shell_widget_);
+      break;
+    case gui::WorkspaceRailWidget::Mode::kChat:
+      mode_stack_->setCurrentWidget(chat_page_);
       break;
     case gui::WorkspaceRailWidget::Mode::kAiChat:
       mode_stack_->setCurrentWidget(ai_chat_page_);

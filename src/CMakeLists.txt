@@ -157,6 +157,8 @@ qt_add_executable(cppwiki_app
         gui/merge/conflict_merge_model.h
         gui/merge/conflict_merge_resolution.cc
         gui/merge/conflict_merge_resolution.h
+        gui/chat_page.cc
+        gui/chat_page.h
         gui/coming_soon_widget.cc
         gui/coming_soon_widget.h
         gui/document_context_menu.cc
@@ -264,6 +266,7 @@ qt_add_resources(cppwiki_app cppwiki_icon_resources
         BASE gui/assets/icons
         FILES
         gui/assets/icons/rail-documents.svg
+        gui/assets/icons/rail-chat.svg
         gui/assets/icons/rail-ai-chat.svg
         gui/assets/icons/rail-code.svg
         gui/assets/icons/document-wiki-page.svg
@@ -701,6 +704,12 @@ endif ()
 # Rocket.Chat-like chat direction. Not linked into the app yet; tests consume it.
 if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     add_subdirectory(mattermost)
+    if (CPPWIKI_BUILD_DESKTOP_APP)
+        target_link_libraries(cppwiki_app
+                PRIVATE
+                cppwiki_mattermost
+        )
+    endif ()
 endif ()
 
 # Meeting document persistence (issue #249): call/transcript events -> a synced meeting document.
