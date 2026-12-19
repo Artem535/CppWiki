@@ -159,10 +159,48 @@ The first integration slice is behind the off-by-default CMake option
 
 Verified on the spike environment by configuring with `-DCPPWIKI_ENABLE_MATRIX=ON` and the
 local libQuotient prefix, building `cppwiki_app`, and starting it offscreen for 8 seconds
-without a crash. The desktop build without the option is unchanged. CI (including a Rust
-build job) and the remaining consumer dependencies (SQLite pkg-config, an installed
-libQuotient package in the runner) still need to be added before enabling the option by
-default.
+without a crash. The desktop build without the option is unchanged. The Matrix CI build and
+dependency bootstrap are described in the next section. Packaging and enabling the option
+by default remain follow-ups.
+
+== Follow-up: Matrix CI build
+
+`scripts/bootstrap-libquotient.sh` builds the pinned dependency chain into
+`.deps/quotient-deps/usr` (override with `PREFIX`/`BUILD_ROOT`):
+
+* ECM `v6.32.0`
+* Corrosion `v0.6.1`
+* QtKeychain `0.16.0`
+* libQuotient `0.10-beta1`, including the Rust crypto library
+
+The script uses system SQLite3 and OpenSSL development packages and requires CMake, Ninja,
+git, a C++23 compiler, Rust (`cargo`/`rustc`), and Qt 6.8+ with Core, Gui, Network, Sql, Test
+and Qml. On Qt 6.10+ libQuotient also needs the Qt Core private headers
+(`Qt6CorePrivateConfig.cmake`). The default install prefix is version-stamped; a rerun with a
+matching prefix is a no-op, while a mismatched prefix is rejected so stale libraries are not
+silently reused.
+
+`.github/workflows/matrix-build.yml` runs on Linux with Qt 6.10.3, Rust stable and the system
+packages installed by its apt step. It builds the dependency chain, configures the
+`matrix-ci` CMake preset (`CPPWIKI_ENABLE_MATRIX=ON`, server/transcription/call/Couchbase Lite
+off), builds `cppwiki_app` and `cppwiki_backend_matrix_token_tests`, verifies the app links
+against `libQuotientQt6`, runs the wire-contract test and smoke-starts the app offscreen.
+The workflow's Qt module set matches `package-release.yml`:
+`qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport`, plus the base Qt
+modules (including Sql, Test and Qml). The apt step includes `libsecret-1-dev`,
+`libsqlite3-dev`, `libssl-dev` and the WebEngine runtime libraries.
+
+The dependency prefix is cached keyed by the script contents and Qt version, so the Rust
+crypto build is paid only on a cold cache. Default builds remain unchanged; enabling Matrix
+in release packages and by default is still a follow-up.
+
+The clean build also exposed a TextFoundryEngine v0.2.1 link issue unrelated to Matrix:
+`textfoundry_core`'s `engine.cc.o` references `Engine::FullInit()`, whose definition lives in
+the optional ObjectBox target that CppWiki deliberately disables. A clean link can pull
+`engine.cc.o` for weak archive symbols and then fail with an undefined `FullInit()`. CppWiki
+now compiles a small failing stub for that method when the ObjectBox store is off; current
+code never constructs `tf::Engine`, and any future caller gets a clear error instead of a
+silent repository-less engine.
 
 == Recommendation
 

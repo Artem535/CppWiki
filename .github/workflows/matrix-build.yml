@@ -1,0 +1,172 @@
+name: Matrix Desktop Build
+
+# Builds the opt-in libQuotient Matrix desktop path on Linux. The heavy libQuotient/Rust
+# dependency tree is cached after the first successful run. The default build still has
+# CPPWIKI_ENABLE_MATRIX=OFF; this workflow only proves that the Matrix-enabled app links
+# and its wire-contract test passes.
+on:
+  pull_request:
+    branches:
+      - main
+      - master
+    paths:
+      - ".github/workflows/matrix-build.yml"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "cmake/**"
+      - "scripts/bootstrap-libquotient.sh"
+      - "src/**"
+      - "tests/**"
+      - "vcpkg.json"
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - ".github/workflows/matrix-build.yml"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "cmake/**"
+      - "scripts/bootstrap-libquotient.sh"
+      - "src/**"
+      - "tests/**"
+      - "vcpkg.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: matrix-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+  # Keep in sync with package-release.yml. Qt 6.10+ needs the Qt Core private headers
+  # (Qt6CorePrivate) for libQuotient; the preflight step verifies they are present.
+  CPPWIKI_QT_VERSION: "6.10.3"
+  CPPWIKI_QT_MODULES: "qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport"
+
+jobs:
+  matrix-desktop:
+    name: Build Matrix-enabled desktop (Linux)
+    runs-on: ubuntu-24.04
+    # The first run is cold: it builds the matrix-rust-sdk crypto crate (release/LTO) and
+    # the vcpkg dependency tree. Later runs reuse the caches above.
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build tools and runtime libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            libgl1-mesa-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libglib2.0-0 \
+            libsecret-1-dev \
+            libnss3 \
+            libnspr4 \
+            libxcomposite1 \
+            libxdamage1 \
+            libxrandr2 \
+            libxtst6 \
+            libatspi2.0-0 \
+            libgtk-3-0 \
+            libfuse2 \
+            libsqlite3-dev \
+            libssl-dev \
+            curl \
+            wget \
+            file \
+            zip \
+            unzip \
+            tar \
+            pkg-config
+
+      - name: Install Qt6
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.CPPWIKI_QT_VERSION }}
+          modules: ${{ env.CPPWIKI_QT_MODULES }}
+          cache: true
+
+      - name: Verify Qt Core private headers
+        run: |
+          if ! find "${QT_ROOT_DIR}" -name Qt6CorePrivateConfig.cmake -print -quit | grep -q .; then
+            echo "::error::Qt6CorePrivateConfig.cmake was not found in ${QT_ROOT_DIR}; libQuotient needs Qt Core private headers on Qt 6.10+"
+            exit 1
+          fi
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: matrix-cargo-${{ runner.os }}-${{ hashFiles('scripts/bootstrap-libquotient.sh') }}
+
+      - name: Cache libQuotient dependencies
+        id: matrix-deps-cache
+        uses: actions/cache@v4
+        with:
+          path: .deps/quotient-deps
+          key: matrix-deps-${{ runner.os }}-qt${{ env.CPPWIKI_QT_VERSION }}-${{ hashFiles('scripts/bootstrap-libquotient.sh') }}
+
+      - name: Build libQuotient dependencies
+        run: |
+          QT_PREFIX="${QT_ROOT_DIR:-}" scripts/bootstrap-libquotient.sh
+
+      - name: Set up vcpkg
+        run: |
+          git clone https://github.com/microsoft/vcpkg "${VCPKG_ROOT}"
+          "${VCPKG_ROOT}/bootstrap-vcpkg.sh" -disableMetrics
+
+      - name: Cache vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: vcpkg-binarycache-release-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-binarycache-release-${{ runner.os }}-
+
+      - name: Configure Matrix-enabled desktop
+        run: |
+          cmake --preset matrix-ci \
+            -DCMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/.deps/quotient-deps/usr;${QT_ROOT_DIR}"
+
+      - name: Build Matrix-enabled desktop and Matrix test
+        run: cmake --build --preset matrix-ci --parallel
+
+      - name: Verify libQuotient linkage
+        run: |
+          ldd build/matrix-ci/src/cppwiki | grep -i 'libQuotient'
+
+      - name: Run Matrix wire-contract test
+        run: |
+          ctest --test-dir build/matrix-ci \
+            -R '^cppwiki_backend_matrix_token_tests$' \
+            --output-on-failure
+
+      - name: Smoke-start the Matrix-enabled desktop
+        run: |
+          set +e
+          QT_QPA_PLATFORM=offscreen timeout 8 build/matrix-ci/src/cppwiki \
+            > /tmp/cppwiki-matrix-smoke.log 2>&1
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then
+            cat /tmp/cppwiki-matrix-smoke.log
+            exit "$status"
+          fi
+          echo "smoke exit=$status"
+          tail -5 /tmp/cppwiki-matrix-smoke.log || true

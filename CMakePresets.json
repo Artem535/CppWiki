@@ -29,6 +29,22 @@
       }
     },
     {
+      "name": "matrix-ci",
+      "displayName": "Matrix CI (Linux desktop)",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build/matrix-ci",
+      "cacheVariables": {
+        "CPPWIKI_BUILD_SERVER": "OFF",
+        "CPPWIKI_BUILD_TESTS": "ON",
+        "CPPWIKI_BUILD_ADMIN_CLI": "OFF",
+        "CPPWIKI_BUILD_DESKTOP_APP": "ON",
+        "CPPWIKI_ENABLE_MATRIX": "ON",
+        "CPPWIKI_ENABLE_TRANSCRIPTION": "OFF",
+        "CPPWIKI_ENABLE_CALL_SERVICE": "OFF",
+        "CPPWIKI_ENABLE_CBLITE_STORAGE": "OFF"
+      }
+    },
+    {
       "name": "server-debug",
       "displayName": "Server Debug",
       "generator": "Ninja",
@@ -82,6 +98,14 @@
     {
       "name": "release",
       "configurePreset": "release"
+    },
+    {
+      "name": "matrix-ci",
+      "configurePreset": "matrix-ci",
+      "targets": [
+        "cppwiki_app",
+        "cppwiki_backend_matrix_token_tests"
+      ]
     },
     {
       "name": "server-debug",
