@@ -140,9 +140,13 @@ The first integration slice is behind the off-by-default CMake option
   `cmake/qtkeychain-shim/` so that lookup reuses the existing `qt6keychain` target instead of
   requiring a second installed QtKeychain;
 * a `MatrixChatPage` (`src/gui/matrix_chat_page.*`) replaces the Mattermost chat page in the
-  Chat rail mode when the option is on. It logs in with homeserver + user id + password,
-  shows joined rooms and room messages, and sends text through libQuotient. MAS/OAuth2 SSO,
-  E2EE policy, files/voice messages and calls are out of scope of this slice.
+  Chat rail mode when the option is on. It logs in with homeserver + user id + password or
+  with the **Sign in with SSO** button, shows joined rooms and room messages, and sends text
+  through libQuotient. The SSO button uses libQuotient's `SsoSession`
+  (`/login/sso/redirect` + login token), which is the legacy Matrix SSO flow that MAS exposes
+  through its compatibility layer; it has not yet been verified end-to-end against
+  MAS + Authentik, and the modern MAS OAuth2 Authorization Code + PKCE flow is still a
+  follow-up. E2EE policy, files/voice messages and calls are out of scope of this slice.
 
 Verified on the spike environment by configuring with `-DCPPWIKI_ENABLE_MATRIX=ON` and the
 local libQuotient prefix, building `cppwiki_app`, and starting it offscreen for 8 seconds

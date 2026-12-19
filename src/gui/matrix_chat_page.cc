@@ -5,6 +5,7 @@
 #include <Quotient/room.h>
 #include <Quotient/roommember.h>
 
+#include <QDesktopServices>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -41,6 +42,7 @@ MatrixChatPage::MatrixChatPage(QWidget* parent) : QWidget(parent) {
   password_edit_->setEchoMode(QLineEdit::Password);
   password_edit_->setPlaceholderText(QStringLiteral("Password"));
   connect_button_ = new QPushButton(QStringLiteral("Connect"), this);
+  sso_button_ = new QPushButton(QStringLiteral("Sign in with SSO"), this);
   connect_row->addWidget(homeserver_label);
   connect_row->addWidget(homeserver_edit_, 1);
   connect_row->addWidget(user_label);
@@ -48,11 +50,12 @@ MatrixChatPage::MatrixChatPage(QWidget* parent) : QWidget(parent) {
   connect_row->addWidget(password_label);
   connect_row->addWidget(password_edit_, 1);
   connect_row->addWidget(connect_button_);
+  connect_row->addWidget(sso_button_);
   root_layout->addLayout(connect_row);
 
   status_label_ = new QLabel(
-      QStringLiteral("Enter a Matrix homeserver, user id and password. OAuth2/MAS SSO is a "
-                     "follow-up."),
+      QStringLiteral("Enter a Matrix homeserver + user id + password, or use Sign in with SSO "
+                     "and finish the login in your browser."),
       this);
   status_label_->setWordWrap(true);
   root_layout->addWidget(status_label_);
@@ -80,6 +83,7 @@ MatrixChatPage::MatrixChatPage(QWidget* parent) : QWidget(parent) {
   root_layout->addLayout(compose_row);
 
   connect(connect_button_, &QPushButton::clicked, this, [this]() { Connect(); });
+  connect(sso_button_, &QPushButton::clicked, this, [this]() { ConnectWithSso(); });
   connect(password_edit_, &QLineEdit::returnPressed, this, [this]() { Connect(); });
   connect(room_list_, &QListWidget::currentItemChanged, this,
           [this](QListWidgetItem*, QListWidgetItem*) { OnRoomSelected(); });
@@ -95,6 +99,77 @@ MatrixChatPage::~MatrixChatPage() {
 
 void MatrixChatPage::SetStatus(const QString& message) {
   status_label_->setText(message);
+}
+
+void MatrixChatPage::ResetForConnect() {
+  connect_button_->setEnabled(false);
+  sso_button_->setEnabled(false);
+  selected_room_id_.clear();
+  for (const auto& room_connection : room_connections_) {
+    QObject::disconnect(room_connection);
+  }
+  room_connections_.clear();
+  {
+    const QSignalBlocker blocker(room_list_);
+    room_list_->clear();
+  }
+  transcript_->clear();
+  message_edit_->clear();
+  message_edit_->setEnabled(false);
+  message_edit_->setPlaceholderText(QStringLiteral("Select a room to start chatting"));
+  send_button_->setEnabled(false);
+  if (connection_ != nullptr) {
+    connection_->stopSync();
+    connection_->deleteLater();
+    connection_ = nullptr;
+  }
+}
+
+auto MatrixChatPage::CreateConnection(std::uint64_t generation) -> Quotient::Connection* {
+  connection_ = new Quotient::Connection(this);
+  auto* active = connection_;
+  connect(active, &Quotient::Connection::connected, this, [this, generation, active]() {
+    if (generation != connection_generation_ || active != connection_) {
+      return;
+    }
+    SetStatus(QStringLiteral("Connected as %1").arg(active->userId()));
+    password_edit_->clear();
+    active->syncLoop(1000);
+  });
+  connect(active, &Quotient::Connection::loginError, this,
+          [this, generation, active](const QString& message, const QString&) {
+            if (generation != connection_generation_ || active != connection_) {
+              return;
+            }
+            SetStatus(QStringLiteral("Matrix login failed: %1").arg(message));
+            connect_button_->setEnabled(true);
+            sso_button_->setEnabled(true);
+          });
+  connect(active, &Quotient::Connection::resolveError, this,
+          [this, generation, active](const QString& error) {
+            if (generation != connection_generation_ || active != connection_) {
+              return;
+            }
+            SetStatus(QStringLiteral("Could not resolve the Matrix homeserver: %1").arg(error));
+            connect_button_->setEnabled(true);
+            sso_button_->setEnabled(true);
+          });
+  connect(active, &Quotient::Connection::syncError, this,
+          [this, generation, active](const QString& message, const QString&) {
+            if (generation != connection_generation_ || active != connection_) {
+              return;
+            }
+            SetStatus(QStringLiteral("Matrix sync failed: %1").arg(message));
+            connect_button_->setEnabled(true);
+            sso_button_->setEnabled(true);
+          });
+  connect(active, &Quotient::Connection::syncDone, this, [this, generation, active]() {
+    if (generation != connection_generation_ || active != connection_) {
+      return;
+    }
+    RefreshRooms();
+  });
+  return active;
 }
 
 void MatrixChatPage::Connect() {
@@ -115,69 +190,8 @@ void MatrixChatPage::Connect() {
 
   const std::uint64_t generation = ++connection_generation_;
   SetStatus(QStringLiteral("Connecting..."));
-  connect_button_->setEnabled(false);
-  selected_room_id_.clear();
-  for (const auto& room_connection : room_connections_) {
-    QObject::disconnect(room_connection);
-  }
-  room_connections_.clear();
-  {
-    const QSignalBlocker blocker(room_list_);
-    room_list_->clear();
-  }
-  transcript_->clear();
-  message_edit_->clear();
-  message_edit_->setEnabled(false);
-  message_edit_->setPlaceholderText(QStringLiteral("Select a room to start chatting"));
-  send_button_->setEnabled(false);
-
-  if (connection_ != nullptr) {
-    connection_->stopSync();
-    connection_->deleteLater();
-    connection_ = nullptr;
-  }
-
-  connection_ = new Quotient::Connection(this);
-  auto* active = connection_;
-  connect(active, &Quotient::Connection::connected, this, [this, generation, active]() {
-    if (generation != connection_generation_ || active != connection_) {
-      return;
-    }
-    SetStatus(QStringLiteral("Connected as %1").arg(active->userId()));
-    password_edit_->clear();
-    active->syncLoop(1000);
-  });
-  connect(active, &Quotient::Connection::loginError, this,
-          [this, generation, active](const QString& message, const QString&) {
-            if (generation != connection_generation_ || active != connection_) {
-              return;
-            }
-            SetStatus(QStringLiteral("Matrix login failed: %1").arg(message));
-            connect_button_->setEnabled(true);
-          });
-  connect(active, &Quotient::Connection::resolveError, this,
-          [this, generation, active](const QString& error) {
-            if (generation != connection_generation_ || active != connection_) {
-              return;
-            }
-            SetStatus(QStringLiteral("Could not resolve the Matrix homeserver: %1").arg(error));
-            connect_button_->setEnabled(true);
-          });
-  connect(active, &Quotient::Connection::syncError, this,
-          [this, generation, active](const QString& message, const QString&) {
-            if (generation != connection_generation_ || active != connection_) {
-              return;
-            }
-            SetStatus(QStringLiteral("Matrix sync failed: %1").arg(message));
-            connect_button_->setEnabled(true);
-          });
-  connect(active, &Quotient::Connection::syncDone, this, [this, generation, active]() {
-    if (generation != connection_generation_ || active != connection_) {
-      return;
-    }
-    RefreshRooms();
-  });
-
+  ResetForConnect();
+  auto* active = CreateConnection(generation);
   active->setHomeserver(homeserver)
       .then([this, generation, active, user, credential](const QList<Quotient::LoginFlow>&) {
         if (generation != connection_generation_ || active != connection_) {
@@ -185,6 +199,36 @@ void MatrixChatPage::Connect() {
         }
         active->loginWithPassword(user, credential, QStringLiteral("CppWiki"));
       });
+}
+
+void MatrixChatPage::ConnectWithSso() {
+  const QString homeserver_text = homeserver_edit_->text().trimmed();
+  if (homeserver_text.isEmpty()) {
+    SetStatus(QStringLiteral("Enter the Matrix homeserver URL first."));
+    return;
+  }
+  const QUrl homeserver(homeserver_text);
+  if (!homeserver.isValid() || homeserver.host().isEmpty()) {
+    SetStatus(
+        QStringLiteral("Enter a valid homeserver URL, for example "
+                       "https://matrix.example.com."));
+    return;
+  }
+
+  const std::uint64_t generation = ++connection_generation_;
+  SetStatus(QStringLiteral("Opening SSO sign-in in the system browser..."));
+  ResetForConnect();
+  auto* active = CreateConnection(generation);
+  active->setHomeserver(homeserver);
+  Quotient::SsoSession* session = active->prepareForSso(QStringLiteral("CppWiki"));
+  if (!QDesktopServices::openUrl(session->ssoUrl())) {
+    SetStatus(QStringLiteral("Could not open the SSO URL in the system browser."));
+    active->deleteLater();
+    connection_ = nullptr;
+    connect_button_->setEnabled(true);
+    sso_button_->setEnabled(true);
+    return;
+  }
 }
 
 void MatrixChatPage::RefreshRooms() {

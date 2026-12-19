@@ -34,6 +34,9 @@ class MatrixChatPage final : public QWidget {
 
  private:
   void Connect();
+  void ConnectWithSso();
+  void ResetForConnect();
+  auto CreateConnection(std::uint64_t generation) -> Quotient::Connection*;
   void RefreshRooms();
   void OnRoomSelected();
   void RenderCurrentRoom();
@@ -46,6 +49,7 @@ class MatrixChatPage final : public QWidget {
   QLineEdit* user_edit_ = nullptr;
   QLineEdit* password_edit_ = nullptr;
   QPushButton* connect_button_ = nullptr;
+  QPushButton* sso_button_ = nullptr;
   QLabel* status_label_ = nullptr;
   QListWidget* room_list_ = nullptr;
   QTextBrowser* transcript_ = nullptr;
