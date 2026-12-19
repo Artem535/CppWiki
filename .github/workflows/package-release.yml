@@ -227,6 +227,12 @@ jobs:
           BUILD_LIB_DIRS="$(ldd build/release/src/cppwiki | awk '$2 == "=>" {print $3}' | xargs -r -n1 dirname | sort -u | paste -sd: -)"
           export PATH="$QT_PREFIX/bin:$PATH"
           export LD_LIBRARY_PATH="$QT_PREFIX/lib:${GITHUB_WORKSPACE}/build/release/AppDir/usr/bin:${QUOTIENT_LIBDIR}:${BUILD_LIB_DIRS}:${LD_LIBRARY_PATH:-}"
+          # plugin-qt does not copy the offscreen platform plugin, but the packaged smoke
+          # test runs headless. Copy it into the staged plugin tree so the AppImage is
+          # self-contained for the smoke check.
+          mkdir -p build/release/AppDir/usr/plugins/platforms
+          cp "${QT_PREFIX}/plugins/platforms/libqoffscreen.so" \
+            build/release/AppDir/usr/plugins/platforms/
           mkdir -p dist
           build/release/tools/linuxdeploy-x86_64.AppImage \
             --appdir build/release/AppDir \
@@ -256,7 +262,10 @@ jobs:
             exit 1
           fi
           set +e
-          QT_QPA_PLATFORM=offscreen timeout 8 "${APPIMAGE}" \
+          # Do not let the runner's install-qt-action environment mask a missing bundled
+          # Qt plugin; the AppImage must start with only its own libraries/plugins.
+          env -u QT_PLUGIN_PATH -u QML2_IMPORT_PATH -u LD_LIBRARY_PATH -u QT_ROOT_DIR \
+            QT_QPA_PLATFORM=offscreen timeout 8 "${APPIMAGE}" \
             > /tmp/cppwiki-linux-appimage-smoke.log 2>&1
           status=$?
           set -e
