@@ -249,6 +249,15 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
             GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(textfoundry_engine)
+    if (NOT TEXTFOUNDRY_ENGINE_BUILD_OBJECTBOX_STORE)
+        # v0.2.1 keeps Engine::FullInit() in the optional ObjectBox target while engine.cc.o
+        # still calls it. A clean link may pull engine.cc.o for weak archive symbols and then
+        # fail with an undefined FullInit(). CppWiki disables the store, so provide the
+        # failing stub that makes the intent explicit.
+        target_sources(textfoundry_core PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/src/knowledge/textfoundry_full_init_stub.cc
+        )
+    endif ()
 endif ()
 
 if (CPPWIKI_BUILD_SERVER)
