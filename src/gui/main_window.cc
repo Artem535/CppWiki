@@ -36,14 +36,10 @@
 #include "backend/backend_client.h"
 #include "core/constants.h"
 #include "core/qt_string.h"
-#if defined(CPPWIKI_ENABLE_MATRIX)
-#include "gui/matrix_chat_page.h"
-#else
-#include "gui/chat_page.h"
-#endif
 #include "gui/coming_soon_widget.h"
 #include "gui/document_file_exchange.h"
 #include "gui/main_window_helpers.h"
+#include "gui/matrix_chat_page.h"
 #include "gui/merge/conflict_merge_dialog.h"
 #include "gui/page.h"
 #include "gui/page_helpers.h"
@@ -293,7 +289,6 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 
 void MainWindow::SetContext(AppContext* context) {
   context_ = context;
-#if defined(CPPWIKI_ENABLE_MATRIX)
   if (context_ != nullptr && chat_page_ != nullptr) {
     auto* matrix_page = static_cast<gui::MatrixChatPage*>(chat_page_);
     matrix_page->SetBackendClient(context_->backend_client);
@@ -310,7 +305,6 @@ void MainWindow::SetContext(AppContext* context) {
               });
     }
   }
-#endif
   if (properties_strip_widget_ != nullptr && context_ != nullptr) {
     properties_strip_widget_->SetRepository(context_->document_repository);
   }
@@ -707,11 +701,7 @@ void MainWindow::BuildUi() {
 
   mode_stack_ = new QStackedWidget(root_widget);
   mode_stack_->addWidget(shell_widget_);
-#if defined(CPPWIKI_ENABLE_MATRIX)
   chat_page_ = new gui::MatrixChatPage(mode_stack_);
-#else
-  chat_page_ = new gui::ChatPage(mode_stack_);
-#endif
   mode_stack_->addWidget(chat_page_);
   ai_chat_page_ = new gui::ComingSoonWidget(
       QStringLiteral("AI Chat"),

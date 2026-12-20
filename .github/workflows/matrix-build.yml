@@ -1,9 +1,8 @@
 name: Matrix Desktop Build
 
-# Builds the opt-in libQuotient Matrix desktop path on Linux. The heavy libQuotient/Rust
-# dependency tree is cached after the first successful run. The default build still has
-# CPPWIKI_ENABLE_MATRIX=OFF; this workflow only proves that the Matrix-enabled app links
-# and its wire-contract test passes.
+# Builds the Linux desktop app with its Matrix chat transport (libQuotient). The heavy
+# libQuotient/Rust dependency tree is cached after the first successful run. This workflow
+# proves that the app links, its wire-contract test passes, and the chat page starts offscreen.
 on:
   pull_request:
     branches:
@@ -45,7 +44,7 @@ env:
   # Keep in sync with package-release.yml. Qt 6.10+ needs the Qt Core private headers
   # (Qt6CorePrivate) for libQuotient; the preflight step verifies they are present.
   CPPWIKI_QT_VERSION: "6.10.3"
-  CPPWIKI_QT_MODULES: "qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport qtwebsockets"
+  CPPWIKI_QT_MODULES: "qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport"
 
 jobs:
   matrix-desktop:

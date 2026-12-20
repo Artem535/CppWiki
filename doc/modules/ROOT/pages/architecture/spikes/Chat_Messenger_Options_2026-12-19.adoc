@@ -2,6 +2,9 @@
 :revdate: 2026-12-19
 :status: Research note
 
+NOTE: This is the earlier chat-options analysis. CppWiki later selected Matrix; the Mattermost
+PoC code and fallback were removed in #289. See ADR-022 for the current design.
+
 == Purpose
 
 CppWiki is a Qt 6/C++20, desktop-first, offline-first wiki. It uses Authentik

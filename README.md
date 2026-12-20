@@ -148,9 +148,22 @@ and local file access remain outside the web runtime.
 - Docker or another Compose-compatible runtime for the local backend stack
 
 Qt is not installed by vcpkg. Install Qt separately and provide its prefix with
-CMAKE_PREFIX_PATH when CMake cannot find it automatically.
+`CMAKE_PREFIX_PATH` when CMake cannot find it automatically. Desktop builds require Qt 6.8+
+and the native Matrix chat transport's libQuotient; Qt 6.10+ also needs the Qt Core private
+headers.
 
 ## Build the desktop application
+
+The desktop chat is Matrix-only. Build the pinned libQuotient dependency chain once before
+configuring the desktop app:
+
+~~~bash
+QT_PREFIX=/path/to/Qt/6.10.3/gcc_64 scripts/bootstrap-libquotient.sh
+~~~
+
+The script installs into `.deps/quotient-deps/usr`, and the root CMakeLists adds that prefix
+automatically. It needs the SQLite3 and OpenSSL development packages, Rust and Qt 6.8+; see the
+libQuotient build spike for details. Server-only presets do not need it.
 
 Initialize submodules, set up vcpkg, and configure the standard Debug preset:
 
@@ -159,7 +172,7 @@ git submodule update --init --recursive
 export VCPKG_ROOT=/path/to/vcpkg
 
 cmake --preset debug \
-  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x.x/gcc_64
+  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.10.3/gcc_64
 cmake --build --preset debug
 ~~~
 
@@ -168,7 +181,7 @@ suite and project-board targets. For a release build:
 
 ~~~bash
 cmake --preset release \
-  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x.x/gcc_64
+  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.10.3/gcc_64
 cmake --build --preset release
 ~~~
 
@@ -184,7 +197,7 @@ Useful CMake options:
 | CPPWIKI_BUILD_EDITOR_BUNDLE_WITH_APP | OFF | Build the frontend bundle as part of the app build |
 | CPPWIKI_ENABLE_CLANG_TIDY | OFF | Enable clang-tidy when available |
 
-For a server-only build, use the preset that does not require Qt:
+For a server-only build, use the preset that does not require Qt or libQuotient:
 
 ~~~bash
 cmake --preset server-debug
@@ -208,7 +221,7 @@ build the bundle automatically from CMake:
 
 ~~~bash
 cmake --preset debug \
-  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.x.x/gcc_64 \
+  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.10.3/gcc_64 \
   -DCPPWIKI_BUILD_EDITOR_BUNDLE_WITH_APP=ON
 cmake --build --preset debug
 ~~~
