@@ -333,8 +333,9 @@ jobs:
           git clone https://github.com/microsoft/vcpkg "${{ github.workspace }}\vcpkg"
           & "${{ github.workspace }}\vcpkg\bootstrap-vcpkg.bat" -disableMetrics
 
-      - name: Cache vcpkg binary cache
-        uses: actions/cache@v4
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/AppData/Local/vcpkg/archives
           key: vcpkg-binarycache-release-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
@@ -347,6 +348,13 @@ jobs:
           & "${{ github.workspace }}\vcpkg\vcpkg.exe" install --triplet x64-windows `
             --x-install-root="${{ github.workspace }}\build\release\vcpkg_installed"
 
+      - name: Save vcpkg binary cache
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/AppData/Local/vcpkg/archives
+          key: vcpkg-binarycache-release-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
+
       - name: Restore libQuotient dependencies
         uses: actions/cache/restore@v4
         with:
@@ -355,6 +363,9 @@ jobs:
 
       - name: Bootstrap libQuotient
         shell: bash
+        env:
+          # install-qt-action/setup-python rewrites PKG_CONFIG_PATH for later steps.
+          PKG_CONFIG_PATH: ${{ github.workspace }}\build\release\vcpkg_installed\x64-windows\lib\pkgconfig
         run: |
           export QT_PREFIX="${QT_ROOT_DIR:-}"
           export EXTRA_CMAKE_PREFIX_PATH="$(cygpath -m "${GITHUB_WORKSPACE}")/build/release/vcpkg_installed/x64-windows"
@@ -386,6 +397,8 @@ jobs:
 
       - name: Configure (release preset, server disabled)
         shell: pwsh
+        env:
+          PKG_CONFIG_PATH: ${{ github.workspace }}\build\release\vcpkg_installed\x64-windows\lib\pkgconfig
         run: |
           cmake --preset release `
             -DCPPWIKI_BUILD_SERVER=OFF `
@@ -515,8 +528,9 @@ jobs:
           git clone https://github.com/microsoft/vcpkg "${VCPKG_ROOT}"
           "${VCPKG_ROOT}/bootstrap-vcpkg.sh" -disableMetrics
 
-      - name: Cache vcpkg binary cache
-        uses: actions/cache@v4
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/vcpkg/archives
           key: vcpkg-binarycache-release-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
@@ -528,6 +542,13 @@ jobs:
           "${VCPKG_ROOT}/vcpkg" install --triplet arm64-osx \
             --x-install-root="${GITHUB_WORKSPACE}/build/release/vcpkg_installed"
 
+      - name: Save vcpkg binary cache
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: vcpkg-binarycache-release-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
+
       - name: Restore libQuotient dependencies
         uses: actions/cache/restore@v4
         with:
@@ -535,6 +556,8 @@ jobs:
           key: matrix-deps-${{ runner.os }}-qt${{ env.CPPWIKI_QT_VERSION }}-${{ hashFiles('scripts/bootstrap-libquotient.sh') }}-${{ hashFiles('vcpkg.json') }}
 
       - name: Bootstrap libQuotient
+        env:
+          PKG_CONFIG_PATH: ${{ github.workspace }}/build/release/vcpkg_installed/arm64-osx/lib/pkgconfig
         run: |
           QT_PREFIX="${QT_ROOT_DIR:-}" \
           EXTRA_CMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/build/release/vcpkg_installed/arm64-osx" \
@@ -557,6 +580,8 @@ jobs:
         run: scripts/bootstrap-cblite.sh macos-arm64
 
       - name: Configure (release preset, server disabled)
+        env:
+          PKG_CONFIG_PATH: ${{ github.workspace }}/build/release/vcpkg_installed/arm64-osx/lib/pkgconfig
         run: |
           cmake --preset release \
             -DCPPWIKI_BUILD_SERVER=OFF \
