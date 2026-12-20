@@ -369,6 +369,12 @@ jobs:
         run: |
           export QT_PREFIX="${QT_ROOT_DIR:-}"
           export EXTRA_CMAKE_PREFIX_PATH="$(cygpath -m "${GITHUB_WORKSPACE}")/build/release/vcpkg_installed/x64-windows"
+          # Git Bash puts its coreutils link.exe before MSVC's linker, which breaks
+          # Rust/Cargo (and cxxbridge) target builds. Prefer the MSVC toolchain explicitly.
+          msvc_bin="$(cygpath -u "${VCToolsInstallDir:?MSVC environment is not initialized}")/bin/Hostx64/x64"
+          test -x "${msvc_bin}/link.exe"
+          export PATH="${msvc_bin}:${PATH}"
+          export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER="$(cygpath -w "${msvc_bin}/link.exe")"
           scripts/bootstrap-libquotient.sh
 
       - name: Save libQuotient dependencies
