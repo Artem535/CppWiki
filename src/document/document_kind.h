@@ -49,8 +49,9 @@ class DocumentKind {
     return !(lhs == rhs);
   }
 
-  // Declared const and defined constexpr below: the class is incomplete inside its own
-  // definition, so these cannot carry their initializer here.
+  // Declared const and defined inline constexpr below: the class is incomplete inside its
+  // own definition, so these cannot carry their initializer here. The inline definitions
+  // keep one entity across translation units; MSVC otherwise emits multiple definitions.
   static const DocumentKind kWikiPage;
   static const DocumentKind kJupyterNotebook;
   static const DocumentKind kExcalidrawCanvas;
@@ -73,13 +74,13 @@ class DocumentKind {
   std::string_view key_{kWikiPageKey};
 };
 
-constexpr DocumentKind DocumentKind::kWikiPage{kWikiPageKey};
-constexpr DocumentKind DocumentKind::kJupyterNotebook{kJupyterNotebookKey};
-constexpr DocumentKind DocumentKind::kExcalidrawCanvas{kExcalidrawCanvasKey};
-constexpr DocumentKind DocumentKind::kOpenApiSpec{kOpenApiSpecKey};
-constexpr DocumentKind DocumentKind::kProjectBoard{kProjectBoardKey};
-constexpr DocumentKind DocumentKind::kTask{kTaskKey};
-constexpr DocumentKind DocumentKind::kMeeting{kMeetingKey};
+inline constexpr DocumentKind DocumentKind::kWikiPage{kWikiPageKey};
+inline constexpr DocumentKind DocumentKind::kJupyterNotebook{kJupyterNotebookKey};
+inline constexpr DocumentKind DocumentKind::kExcalidrawCanvas{kExcalidrawCanvasKey};
+inline constexpr DocumentKind DocumentKind::kOpenApiSpec{kOpenApiSpecKey};
+inline constexpr DocumentKind DocumentKind::kProjectBoard{kProjectBoardKey};
+inline constexpr DocumentKind DocumentKind::kTask{kTaskKey};
+inline constexpr DocumentKind DocumentKind::kMeeting{kMeetingKey};
 
 // Persistence key for a given kind. This is the value stored in records and sent across the editor
 // bridge, not a numeric id, so on-disk records stay stable no matter which kinds are registered

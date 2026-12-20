@@ -1,8 +1,10 @@
 #include "knowledge/knowledge_record.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cctype>
+#include <locale>
+#include <sstream>
+#include <string>
 #include <string_view>
 
 namespace cppwiki::knowledge {
@@ -12,6 +14,17 @@ auto IsBlank(std::string_view value) -> bool {
   return std::all_of(value.begin(), value.end(), [](unsigned char character) {
     return std::isspace(character) != 0;
   });
+}
+
+// std::from_chars for floating-point values is not available in libc++ shipped with
+// Xcode 16.4. Parse with the classic locale and require the whole string to be consumed,
+// matching the previous from_chars behavior without depending on the process locale.
+auto ParseDouble(std::string_view text, double* value) -> bool {
+  std::istringstream stream{std::string(text)};
+  stream.imbue(std::locale::classic());
+  stream >> std::noskipws;
+  stream >> *value;
+  return !stream.fail() && stream.eof();
 }
 
 auto HasAuditMetadata(const AuditMetadata& audit) -> bool {
@@ -102,10 +115,7 @@ auto ValidatePagePropertyValue(const PagePropertyValue& value,
   }
   if (definition.value_kind == PropertyValueKind::kNumber) {
     double number{};
-    const auto [end, error] =
-        std::from_chars(value.values.front().data(),
-                        value.values.front().data() + value.values.front().size(), number);
-    if (error != std::errc() || end != value.values.front().data() + value.values.front().size()) {
+    if (!ParseDouble(value.values.front(), &number)) {
       return "Number property values must contain a number.";
     }
   }
