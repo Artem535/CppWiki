@@ -43,11 +43,9 @@ env:
   # against it, so linuxdeploy-plugin-qt (which bundles every plugin it finds) fails with
   # "Could not find dependency: libQt6SerialPort.so.6" unless it's installed too, even though
   # the app itself never uses serial ports.
-  # qtwebsockets: CppWiki's Mattermost transport links Qt6WebSockets, and aqt does not include
-  # qtwebsockets in the base desktop kit.
   # qtmultimedia: the release build enables the call service and transcription by default, which
   # requires Qt6Multimedia for microphone capture.
-  CPPWIKI_QT_MODULES: "qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport qtwebsockets qtmultimedia"
+  CPPWIKI_QT_MODULES: "qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport qtmultimedia"
 
 jobs:
   package-linux:
@@ -155,7 +153,6 @@ jobs:
             -DCPPWIKI_BUILD_ADMIN_CLI=OFF \
             -DCPPWIKI_ENABLE_CBLITE_STORAGE=ON \
             -DCPPWIKI_CBLITE_ROOT="${{ github.workspace }}/.deps/couchbase-lite/linux-x86_64" \
-            -DCPPWIKI_ENABLE_MATRIX=ON \
             -DCMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/.deps/quotient-deps/usr;${QT_ROOT_DIR}"
 
       - name: Save vcpkg binary cache

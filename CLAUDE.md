@@ -41,14 +41,18 @@ BlockNote/React editor via `QWebEngineView` and syncs documents through a userve
 
 ## Build
 
-Vcpkg manifest mode; `VCPKG_ROOT` must be set. Qt6 (6.5+) is *not* installed via vcpkg — use system Qt or point
-`CMAKE_PREFIX_PATH` at an external install.
+Vcpkg manifest mode; `VCPKG_ROOT` must be set. Qt6 (6.8+ for desktop) is *not* installed via vcpkg — use
+system Qt or point `CMAKE_PREFIX_PATH` at an external install. Desktop builds use the native Matrix chat
+transport and require `QuotientQt6`; run `scripts/bootstrap-libquotient.sh` once before configuring (its
+default prefix `.deps/quotient-deps/usr` is added to `CMAKE_PREFIX_PATH` automatically). Server-only
+presets do not need it.
 
 ```bash
 export VCPKG_ROOT=/path/to/vcpkg
 
 # Desktop app + tests
-rtk cmake --preset debug [-DCMAKE_PREFIX_PATH=/path/to/Qt/6.x.x/gcc_64]
+rtk scripts/bootstrap-libquotient.sh
+rtk cmake --preset debug [-DCMAKE_PREFIX_PATH=/path/to/Qt/6.10.3/gcc_64]
 rtk cmake --build --preset debug
 
 # Server only (no Qt/desktop app, no tests)

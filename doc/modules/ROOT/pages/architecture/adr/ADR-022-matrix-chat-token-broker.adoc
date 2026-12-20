@@ -137,9 +137,9 @@ Two operational details matter:
   endpoint must be revisited if MAS changes the admin API.
 * LiveKit call tokens will follow the same server-side pattern (issue from the authenticated
   CppWiki session) in a later slice.
-* Linux AppImage packaging now bootstraps libQuotient and enables Matrix. Windows/macOS
-  packaging and making `CPPWIKI_ENABLE_MATRIX` the default still need their installable
-  Matrix dependency/run environment.
+* The desktop app now uses Matrix unconditionally; the Mattermost fallback and the
+  `CPPWIKI_ENABLE_MATRIX` option were removed. The Linux AppImage ships libQuotient and Matrix.
+  Windows/macOS packaging still needs its installable Matrix dependency/run environment.
 
 == Alternatives considered
 

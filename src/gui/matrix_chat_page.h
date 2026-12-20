@@ -29,7 +29,7 @@ namespace cppwiki::gui {
 // Matrix chat rail page built on libQuotient (issue #282). First slice: homeserver + user id +
 // password login, joined-room list, timeline and sending text messages. MAS/OAuth2 + SSO,
 // E2EE policy, files/voice messages and calls are follow-ups; the default build keeps the
-// Mattermost page unless CPPWIKI_ENABLE_MATRIX is on.
+// The native Matrix chat page. CppWiki uses Matrix as its only desktop chat transport.
 class MatrixChatPage final : public QWidget {
  public:
   explicit MatrixChatPage(QWidget* parent = nullptr);

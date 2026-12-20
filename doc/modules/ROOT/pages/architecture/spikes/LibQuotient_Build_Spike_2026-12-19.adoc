@@ -126,21 +126,20 @@ installed libQuotient shared library embeds the Rust crypto code but adds its si
 license notices.
 |===
 
-== Follow-up: opt-in integration landed
+== Follow-up: Matrix chat integration
 
-The first integration slice is behind the off-by-default CMake option
-`CPPWIKI_ENABLE_MATRIX`:
+The first integration slice was behind `CPPWIKI_ENABLE_MATRIX`; the option and the Mattermost
+fallback were removed in #289, so desktop builds now always use Matrix:
 
 * the build finds an installed `QuotientQt6` package, asks Qt 6.8+ and its `Sql`/`Test`
   components (plus `CorePrivate` on Qt 6.10+), and links it to `cppwiki_app`;
-* `cppwiki_app` is compiled as C++23 when the option is on, because `QuotientQt6`
-  propagates `cxx_std_23`;
+* `cppwiki_app` is compiled as C++23 because `QuotientQt6` propagates `cxx_std_23`;
 * CppWiki keeps building QtKeychain through FetchContent. libQuotient's package calls
   `find_package(Qt6Keychain)`; `Qt6Keychain_DIR` is pointed at a small config shim in
   `cmake/qtkeychain-shim/` so that lookup reuses the existing `qt6keychain` target instead of
   requiring a second installed QtKeychain;
-* a `MatrixChatPage` (`src/gui/matrix_chat_page.*`) replaces the Mattermost chat page in the
-  Chat rail mode when the option is on. It logs in with homeserver + user id + password or
+* a `MatrixChatPage` (`src/gui/matrix_chat_page.*`) is the only Chat rail mode. It logs in
+  with homeserver + user id + password or
   with the **Sign in with SSO** button, shows joined rooms and room messages, and sends text
   through libQuotient. The SSO button uses libQuotient's `SsoSession`
   (`/login/sso/redirect` + login token), which is the legacy Matrix SSO flow that MAS exposes
@@ -157,11 +156,10 @@ The first integration slice is behind the off-by-default CMake option
   intended "one Authentik login" UX at the credential level: Authentik's browser session is
   reused by the Matrix SSO redirect, while each service still receives its own token.
 
-Verified on the spike environment by configuring with `-DCPPWIKI_ENABLE_MATRIX=ON` and the
-local libQuotient prefix, building `cppwiki_app`, and starting it offscreen for 8 seconds
-without a crash. The desktop build without the option is unchanged. The Matrix CI build and
-dependency bootstrap are described in the next section. Packaging and enabling the option
-by default remain follow-ups.
+Verified on the spike environment by configuring with the local libQuotient prefix, building
+`cppwiki_app`, and starting it offscreen for 8 seconds without a crash. The Matrix CI build and
+dependency bootstrap are described in the next section. Linux packaging is covered there;
+Windows/macOS packaging remains a follow-up.
 
 == Follow-up: Matrix CI build
 
@@ -182,22 +180,21 @@ silently reused.
 
 `.github/workflows/matrix-build.yml` runs on Linux with Qt 6.10.3, Rust stable and the system
 packages installed by its apt step. It builds the dependency chain, configures the
-`matrix-ci` CMake preset (`CPPWIKI_ENABLE_MATRIX=ON`, server/transcription/call/Couchbase Lite
-off), builds `cppwiki_app` and `cppwiki_backend_matrix_token_tests`, verifies the app links
-against `libQuotientQt6`, runs the wire-contract test and smoke-starts the app offscreen.
-The workflow's Qt module set is
-`qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport qtwebsockets`, plus the
-base Qt modules (including Sql, Test and Qml). The release workflow uses the same set and
+`matrix-ci` CMake preset (server/transcription/call/Couchbase Lite off), builds `cppwiki_app`
+and `cppwiki_backend_matrix_token_tests`, verifies the app links against `libQuotientQt6`,
+runs the wire-contract test and smoke-starts the app offscreen. The workflow's Qt module set
+is `qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport`, plus the base Qt
+modules (including Sql, Test and Qml). The release workflow uses the same set and
 additionally installs `qtmultimedia` because the release build enables the call service and
 transcription by default. The apt step includes `libsecret-1-dev`, `libsqlite3-dev`,
 `libssl-dev` and the WebEngine runtime libraries.
 
 The dependency prefix is cached keyed by the script contents and Qt version, so the Rust
 crypto build is paid only on a cold cache. The Linux `package-release.yml` job applies the
-same bootstrap script, configures the release preset with `CPPWIKI_ENABLE_MATRIX=ON`, verifies
-that the release binary and the AppDir contain `libQuotientQt6`, and smoke-starts the packaged
-AppImage offscreen. Default developer builds and Windows/macOS packages still use Mattermost
-for now, so enabling Matrix by default is still a follow-up.
+same bootstrap script, configures the release preset, verifies that the release binary and
+the AppDir contain `libQuotientQt6`, and smoke-starts the packaged AppImage offscreen. Desktop
+builds now require libQuotient and use Matrix exclusively; the Linux AppImage ships it, while
+Windows/macOS packaging remains a follow-up.
 
 The clean build also exposed a TextFoundryEngine v0.2.1 link issue unrelated to Matrix:
 `textfoundry_core`'s `engine.cc.o` references `Engine::FullInit()`, whose definition lives in

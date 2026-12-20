@@ -2,6 +2,10 @@
 :revdate: 2026-12-19
 :status: Research note
 
+NOTE: This spike is historical. The go/no-go passed, and the desktop app now uses Matrix as
+its only chat transport; the Mattermost fallback and the `CPPWIKI_ENABLE_MATRIX` option were
+removed in #289.
+
 == Purpose
 
 The user has confirmed that a single Authentik identity layer is mandatory and

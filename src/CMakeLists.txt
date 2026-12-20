@@ -184,8 +184,6 @@ qt_add_executable(cppwiki_app
         gui/merge/conflict_merge_model.h
         gui/merge/conflict_merge_resolution.cc
         gui/merge/conflict_merge_resolution.h
-        gui/chat_page.cc
-        gui/chat_page.h
         gui/coming_soon_widget.cc
         gui/coming_soon_widget.h
         gui/document_context_menu.cc
@@ -285,15 +283,12 @@ target_link_libraries(cppwiki_app
         cppwiki_document_access
 )
 
-if (CPPWIKI_ENABLE_MATRIX)
-    target_sources(cppwiki_app
-            PRIVATE
-            gui/matrix_chat_page.cc
-            gui/matrix_chat_page.h
-    )
-    target_compile_definitions(cppwiki_app PRIVATE CPPWIKI_ENABLE_MATRIX=1)
-    target_link_libraries(cppwiki_app PRIVATE QuotientQt6)
-endif ()
+target_sources(cppwiki_app
+        PRIVATE
+        gui/matrix_chat_page.cc
+        gui/matrix_chat_page.h
+)
+target_link_libraries(cppwiki_app PRIVATE QuotientQt6)
 
 qt_add_resources(cppwiki_app cppwiki_qml_resources
         PREFIX "/cppwiki"
@@ -746,18 +741,6 @@ endif ()
 # Meeting summary and live-prompter pipelines (issue #250), ported from Sessio.
 if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     add_subdirectory(prompter)
-endif ()
-
-# Mattermost native client PoC (issue #278): REST v4 + WebSocket transport for the
-# Rocket.Chat-like chat direction; the desktop app links it for the Chat rail mode.
-if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
-    add_subdirectory(mattermost)
-    if (CPPWIKI_BUILD_DESKTOP_APP)
-        target_link_libraries(cppwiki_app
-                PRIVATE
-                cppwiki_mattermost
-        )
-    endif ()
 endif ()
 
 # Meeting document persistence (issue #249): call/transcript events -> a synced meeting document.
