@@ -477,6 +477,22 @@ else ()
     )
 endif ()
 
+# libQuotient is an imported shared library from the Matrix dependency prefix. Co-locate
+# its runtime with the executable like kdchart/qt6keychain, so macdeployqt and the Windows
+# installer carry it; on Linux linuxdeploy would otherwise have to collect it from the
+# bootstrap prefix outside the AppDir.
+if (TARGET QuotientQt6)
+    if (APPLE)
+        install(FILES "$<TARGET_FILE:QuotientQt6>"
+                DESTINATION cppwiki.app/Contents/MacOS
+        )
+    else ()
+        install(FILES "$<TARGET_FILE:QuotientQt6>"
+                DESTINATION bin
+        )
+    endif ()
+endif ()
+
 # vcpkg's default triplets diverge by platform: x64-linux/x64-osx/arm64-osx default to *static*
 # linkage, but x64-windows (used here -- nothing in vcpkg.json/CMakePresets.json/the packaging
 # workflow overrides it) defaults to *dynamic*, i.e. real DLLs. That makes spdlog and its
@@ -494,8 +510,11 @@ endif ()
 # CMake's mechanism for co-locating an imported target's runtime DLL the same way. Guarded with
 # if(TARGET ...) since fmt::fmt/yyjson::yyjson only exist because spdlog/reflectcpp's own configs
 # pull them in transitively (find_dependency()) -- not from an explicit find_package() here.
+# libQuotient additionally pulls OpenSSL and SQLite runtime DLLs on Windows.
 if (WIN32)
-    foreach (cppwiki_vcpkg_dll_target IN ITEMS spdlog::spdlog fmt::fmt yyjson::yyjson)
+    find_package(unofficial-sqlite3 CONFIG QUIET)
+    foreach (cppwiki_vcpkg_dll_target IN ITEMS spdlog::spdlog fmt::fmt yyjson::yyjson
+            OpenSSL::SSL OpenSSL::Crypto unofficial::sqlite3::sqlite3)
         if (TARGET ${cppwiki_vcpkg_dll_target})
             install(IMPORTED_RUNTIME_ARTIFACTS ${cppwiki_vcpkg_dll_target}
                     RUNTIME DESTINATION bin

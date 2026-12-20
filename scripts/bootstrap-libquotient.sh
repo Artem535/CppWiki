@@ -6,7 +6,20 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 prefix=${PREFIX:-"$repo_root/.deps/quotient-deps/usr"}
 build_root=${BUILD_ROOT:-"$repo_root/.deps/matrix-deps-build"}
 qt_prefix=${QT_PREFIX:-}
-jobs=${JOBS:-$(nproc 2>/dev/null || echo 2)}
+extra_cmake_prefix_path=${EXTRA_CMAKE_PREFIX_PATH:-}
+jobs=${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}
+
+if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* || "$(uname -s)" == CYGWIN* ]]; then
+  # Native CMake/MSVC tools expect Windows-style drive paths; Git Bash provides cygpath.
+  prefix=$(cygpath -m "$prefix")
+  build_root=$(cygpath -m "$build_root")
+  if [[ -n "$qt_prefix" ]]; then
+    qt_prefix=$(cygpath -m "$qt_prefix")
+  fi
+  if [[ -n "$extra_cmake_prefix_path" ]]; then
+    extra_cmake_prefix_path=$(cygpath -m "$extra_cmake_prefix_path")
+  fi
+fi
 
 ecm_version=${ECM_VERSION:-v6.32.0}
 corrosion_version=${CORROSION_VERSION:-v0.6.1}
@@ -34,6 +47,9 @@ Environment:
   PREFIX       install prefix (default: <repo>/.deps/quotient-deps/usr)
   BUILD_ROOT   source/build tree (default: <repo>/.deps/matrix-deps-build)
   QT_PREFIX    Qt installation prefix (optional; otherwise CMake system discovery)
+  EXTRA_CMAKE_PREFIX_PATH
+               additional CMake prefix for dependencies, e.g. the vcpkg installed tree
+               (use this on Windows/macOS where SQLite and OpenSSL come from vcpkg)
   JOBS         parallel build jobs (default: nproc)
   CARGO_HOME   Rust Cargo home; must be writable and able to fetch crates.io dependencies
   ECM_VERSION / CORROSION_VERSION / QTKEYCHAIN_VERSION / QUOTIENT_VERSION
@@ -72,20 +88,26 @@ fi
 qt_version=unknown
 if [[ -n "$qt_prefix" && -x "$qt_prefix/bin/qmake6" ]]; then
   qt_version=$("$qt_prefix/bin/qmake6" -query QT_VERSION)
+elif [[ -n "$qt_prefix" && -x "$qt_prefix/bin/qmake6.exe" ]]; then
+  qt_version=$("$qt_prefix/bin/qmake6.exe" -query QT_VERSION)
 elif [[ -n "$qt_prefix" && -x "$qt_prefix/bin/qmake" ]]; then
   qt_version=$("$qt_prefix/bin/qmake" -query QT_VERSION)
+elif [[ -n "$qt_prefix" && -x "$qt_prefix/bin/qmake.exe" ]]; then
+  qt_version=$("$qt_prefix/bin/qmake.exe" -query QT_VERSION)
 elif command -v qmake6 >/dev/null 2>&1; then
   qt_version=$(qmake6 -query QT_VERSION)
 fi
 
+cmake_prefix_path="$prefix"
 if [[ -n "$qt_prefix" ]]; then
-  cmake_prefix_path="$prefix;$qt_prefix"
-else
-  cmake_prefix_path="$prefix"
+  cmake_prefix_path="$cmake_prefix_path;$qt_prefix"
+fi
+if [[ -n "$extra_cmake_prefix_path" ]]; then
+  cmake_prefix_path="$cmake_prefix_path;$extra_cmake_prefix_path"
 fi
 
 marker="$prefix/.matrix-deps-version"
-marker_content="ecm=$ecm_version;corrosion=$corrosion_version;qtkeychain=$qtkeychain_version;libquotient=$quotient_version;qt=$qt_version;qt_prefix=${qt_prefix:-system}"
+marker_content="ecm=$ecm_version;corrosion=$corrosion_version;qtkeychain=$qtkeychain_version;libquotient=$quotient_version;qt=$qt_version;qt_prefix=${qt_prefix:-system};deps_prefix=${extra_cmake_prefix_path:-system}"
 
 mkdir -p "$prefix" "$build_root"
 
@@ -134,11 +156,19 @@ build_component() {
   shift 3
 
   printf '\n== Building %s ==\n' "$name"
+  local extra_cmake_args=()
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    # Keep the installed dylibs relocatable for the macOS app bundle; macdeployqt
+    # resolves their Qt frameworks and the CppWiki QtKeychain install supplies the
+    # shared leaf name.
+    extra_cmake_args+=(-DCMAKE_INSTALL_NAME_DIR=@rpath -DCMAKE_MACOSX_RPATH=ON)
+  fi
   cmake -S "$source_dir" -B "$build_dir" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$prefix" \
     -DCMAKE_PREFIX_PATH="$cmake_prefix_path" \
     -DBUILD_TESTING=OFF \
+    "${extra_cmake_args[@]}" \
     "$@"
   cmake --build "$build_dir" --parallel "$jobs"
   cmake --install "$build_dir"
