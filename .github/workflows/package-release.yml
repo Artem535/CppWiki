@@ -282,9 +282,9 @@ jobs:
 
   package-windows:
     name: Package Windows (installer)
-    # Not windows-latest: matches windows-2022 from a separately-confirmed working workflow
-    # (another project, same jurplel/install-qt-action + win64_msvc2022_64).
-    runs-on: windows-2022
+    # libQuotient 0.10 requires C++23 and VS 2026/MSVC 19.50+; windows-latest provides it.
+    # The Qt msvc2022 kit is binary-compatible with the VS 2026 compiler.
+    runs-on: windows-latest
     env:
       PKG_CONFIG_PATH: ${{ github.workspace }}\build\release\vcpkg_installed\x64-windows\lib\pkgconfig
     steps:
@@ -302,13 +302,14 @@ jobs:
           version: ${{ env.CPPWIKI_QT_VERSION }}
           modules: ${{ env.CPPWIKI_QT_MODULES }}
           # Qt dropped the MSVC2019 kit by 6.8 (aqt reports even qt_base missing for
-          # win64_msvc2019_64 at 6.8.3) -- MSVC2022 is the only x64 desktop kit left, and it
-          # matches what windows-latest/ilammy/msvc-dev-cmd actually provide anyway.
+          # win64_msvc2019_64 at 6.8.3) -- MSVC2022 is the only x64 desktop kit left.
+          # Its libraries are binary-compatible with the VS 2026 compiler.
           arch: win64_msvc2022_64
           cache: true
 
       - name: Setup MSVC environment
-        uses: ilammy/msvc-dev-cmd@v1
+        # Same action the upstream libQuotient VS 2026 CI uses.
+        uses: step-security/msvc-dev-cmd@v1.13.1
         with:
           arch: x64
 
@@ -338,9 +339,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/AppData/Local/vcpkg/archives
-          key: vcpkg-binarycache-release-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-binarycache-release-windows-vs2026-${{ hashFiles('vcpkg.json') }}
           restore-keys: |
-            vcpkg-binarycache-release-${{ runner.os }}-
+            vcpkg-binarycache-release-windows-vs2026-
 
       - name: Install vcpkg dependencies (for libQuotient)
         shell: pwsh
@@ -353,7 +354,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/AppData/Local/vcpkg/archives
-          key: vcpkg-binarycache-release-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-binarycache-release-windows-vs2026-${{ hashFiles('vcpkg.json') }}
 
       - name: Restore libQuotient dependencies
         uses: actions/cache/restore@v4
