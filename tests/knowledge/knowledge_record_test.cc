@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace {
@@ -31,6 +32,24 @@ auto MakeSelectDefinition() -> cppwiki::knowledge::PropertyDefinition {
       .group_name = std::nullopt,
       .value_kind = cppwiki::knowledge::PropertyValueKind::kSelect,
       .options = {"Draft", "Approved"},
+      .audit = MakeAudit(),
+  };
+}
+
+auto MakeNumberDefinition() -> cppwiki::knowledge::PropertyDefinition {
+  auto definition = MakeSelectDefinition();
+  definition.value_kind = cppwiki::knowledge::PropertyValueKind::kNumber;
+  definition.options.clear();
+  return definition;
+}
+
+auto MakeNumberValue(const std::string& value) -> cppwiki::knowledge::PagePropertyValue {
+  return {
+      .id = "value-number",
+      .workspace_id = "engineering",
+      .page_id = "page-auth",
+      .property_definition_id = "property-status",
+      .values = {value},
       .audit = MakeAudit(),
   };
 }
@@ -64,6 +83,20 @@ auto TestSelectValueMustUseDefinitionOption() -> void {
   };
   Require(cppwiki::knowledge::ValidatePagePropertyValue(value, definition).has_value(),
           "a select value outside its definition options must be invalid");
+}
+
+auto TestNumberValueMustBeFullyConsumed() -> void {
+  const auto definition = MakeNumberDefinition();
+  for (const std::string& value : {"42", "-3.5", "1e3"}) {
+    Require(!cppwiki::knowledge::ValidatePagePropertyValue(MakeNumberValue(value), definition)
+                 .has_value(),
+            "a well-formed number property value must be valid");
+  }
+  for (const std::string& value : {"", " 1", "1 ", "1x"}) {
+    Require(cppwiki::knowledge::ValidatePagePropertyValue(MakeNumberValue(value), definition)
+                .has_value(),
+            "a number property value must be fully consumed");
+  }
 }
 
 auto TestDirectedRelationRequiresInverseName() -> void {
@@ -401,6 +434,7 @@ auto TestRelationRejectsSamePageEndpoints() -> void {
 auto main() -> int {
   TestPropertyDefinitionRequiresStableIdentityAndName();
   TestSelectValueMustUseDefinitionOption();
+  TestNumberValueMustBeFullyConsumed();
   TestDirectedRelationRequiresInverseName();
   TestSymmetricRelationNormalizesEndpointOrder();
   TestRelationAcceptsExplicitPageEndpointKinds();
