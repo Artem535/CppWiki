@@ -43,7 +43,11 @@ env:
   # against it, so linuxdeploy-plugin-qt (which bundles every plugin it finds) fails with
   # "Could not find dependency: libQt6SerialPort.so.6" unless it's installed too, even though
   # the app itself never uses serial ports.
-  CPPWIKI_QT_MODULES: "qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport qtwebsockets"
+  # qtwebsockets: CppWiki's Mattermost transport links Qt6WebSockets, and aqt does not include
+  # qtwebsockets in the base desktop kit.
+  # qtmultimedia: the release build enables the call service and transcription by default, which
+  # requires Qt6Multimedia for microphone capture.
+  CPPWIKI_QT_MODULES: "qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport qtwebsockets qtmultimedia"
 
 jobs:
   package-linux:
@@ -65,6 +69,8 @@ jobs:
             libxkbcommon-x11-0 \
             libglib2.0-0 \
             libsecret-1-dev \
+            libsqlite3-dev \
+            libssl-dev \
             libnss3 \
             libnspr4 \
             libxcomposite1 \
@@ -90,13 +96,41 @@ jobs:
           modules: ${{ env.CPPWIKI_QT_MODULES }}
           cache: true
 
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: matrix-cargo-${{ runner.os }}-${{ hashFiles('scripts/bootstrap-libquotient.sh') }}
+
+      - name: Restore libQuotient dependencies
+        uses: actions/cache/restore@v4
+        with:
+          path: .deps/quotient-deps
+          key: matrix-deps-${{ runner.os }}-qt${{ env.CPPWIKI_QT_VERSION }}-${{ hashFiles('scripts/bootstrap-libquotient.sh') }}
+
+      - name: Bootstrap libQuotient
+        run: |
+          QT_PREFIX="${QT_ROOT_DIR:-}" scripts/bootstrap-libquotient.sh
+
+      - name: Save libQuotient dependencies
+        if: always() && hashFiles('.deps/quotient-deps/usr/.matrix-deps-version') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .deps/quotient-deps
+          key: matrix-deps-${{ runner.os }}-qt${{ env.CPPWIKI_QT_VERSION }}-${{ hashFiles('scripts/bootstrap-libquotient.sh') }}
+
       - name: Set up vcpkg
         run: |
           git clone https://github.com/microsoft/vcpkg "${VCPKG_ROOT}"
           "${VCPKG_ROOT}/bootstrap-vcpkg.sh" -disableMetrics
 
-      - name: Cache vcpkg binary cache
-        uses: actions/cache@v4
+      - name: Restore vcpkg binary cache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/vcpkg/archives
           key: vcpkg-binarycache-release-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
@@ -112,11 +146,35 @@ jobs:
       - name: Bootstrap Couchbase Lite
         run: scripts/bootstrap-cblite.sh linux-x86_64
 
-      - name: Configure (release preset, server disabled)
-        run: cmake --preset release -DCPPWIKI_BUILD_SERVER=OFF -DCPPWIKI_BUILD_TESTS=OFF -DCPPWIKI_BUILD_EDITOR_BUNDLE_WITH_APP=ON -DCPPWIKI_BUILD_ADMIN_CLI=OFF -DCPPWIKI_ENABLE_CBLITE_STORAGE=ON -DCPPWIKI_CBLITE_ROOT=${{ github.workspace }}/.deps/couchbase-lite/linux-x86_64
+      - name: Configure (release preset, server disabled, Matrix enabled)
+        run: |
+          cmake --preset release \
+            -DCPPWIKI_BUILD_SERVER=OFF \
+            -DCPPWIKI_BUILD_TESTS=OFF \
+            -DCPPWIKI_BUILD_EDITOR_BUNDLE_WITH_APP=ON \
+            -DCPPWIKI_BUILD_ADMIN_CLI=OFF \
+            -DCPPWIKI_ENABLE_CBLITE_STORAGE=ON \
+            -DCPPWIKI_CBLITE_ROOT="${{ github.workspace }}/.deps/couchbase-lite/linux-x86_64" \
+            -DCPPWIKI_ENABLE_MATRIX=ON \
+            -DCMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/.deps/quotient-deps/usr;${QT_ROOT_DIR}"
+
+      - name: Save vcpkg binary cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: vcpkg-binarycache-release-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
 
       - name: Build
         run: cmake --build --preset release
+
+      - name: Verify Matrix linked into release binary
+        run: |
+          if ldd build/release/src/cppwiki | grep -q 'not found'; then
+            ldd build/release/src/cppwiki | grep 'not found'
+            exit 1
+          fi
+          ldd build/release/src/cppwiki | grep -i 'libQuotient'
 
       - name: Install to AppDir
         run: |
@@ -142,13 +200,39 @@ jobs:
           wget -q https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
           chmod +x linuxdeploy-*.AppImage
 
+      - name: Remove unused Qt SQL driver plugins
+        run: |
+          # linuxdeploy-plugin-qt scans every plugin in the Qt kit. The MySQL/PostgreSQL/
+          # ODBC/Oracle/InterBase/Mimer drivers pull in optional client libraries that are
+          # not part of the release image; CppWiki only uses the SQLite driver, so drop the
+          # rest before linuxdeploy tries to resolve their dependencies.
+          find "${QT_ROOT_DIR}/plugins/sqldrivers" -name 'libqsql*.so' \
+            ! -name 'libqsqlite.so' -delete
+
       - name: Build AppImage
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           QT_PREFIX="${QT_ROOT_DIR}"
+          QUOTIENT_SO="$(find "${GITHUB_WORKSPACE}/.deps/quotient-deps/usr" -name libQuotientQt6.so -print -quit)"
+          if [ -z "${QUOTIENT_SO}" ]; then
+            echo "::error::libQuotientQt6.so was not found in the bootstrap prefix"
+            exit 1
+          fi
+          QUOTIENT_LIBDIR="$(dirname "${QUOTIENT_SO}")"
+          # The installed app keeps only $ORIGIN-based RPATH, so the build-tree RPATH that
+          # points at LiveKit/ONNX Runtime/sherpa-onnx is gone by the time linuxdeploy scans
+          # the AppDir. Feed linuxdeploy every directory the build-tree binary resolves, plus
+          # the AppDir's own co-located libraries.
+          BUILD_LIB_DIRS="$(ldd build/release/src/cppwiki | awk '$2 == "=>" {print $3}' | xargs -r -n1 dirname | sort -u | paste -sd: -)"
           export PATH="$QT_PREFIX/bin:$PATH"
-          export LD_LIBRARY_PATH="$QT_PREFIX/lib:${LD_LIBRARY_PATH:-}"
+          export LD_LIBRARY_PATH="$QT_PREFIX/lib:${GITHUB_WORKSPACE}/build/release/AppDir/usr/bin:${QUOTIENT_LIBDIR}:${BUILD_LIB_DIRS}:${LD_LIBRARY_PATH:-}"
+          # plugin-qt does not copy the offscreen platform plugin, but the packaged smoke
+          # test runs headless. Copy it into the staged plugin tree so the AppImage is
+          # self-contained for the smoke check.
+          mkdir -p build/release/AppDir/usr/plugins/platforms
+          cp "${QT_PREFIX}/plugins/platforms/libqoffscreen.so" \
+            build/release/AppDir/usr/plugins/platforms/
           mkdir -p dist
           build/release/tools/linuxdeploy-x86_64.AppImage \
             --appdir build/release/AppDir \
@@ -158,6 +242,39 @@ jobs:
             --plugin qt \
             --output appimage
           find . -maxdepth 1 -type f -name '*.AppImage' ! -name 'linuxdeploy*.AppImage' -exec mv {} dist/ \;
+
+      - name: Verify libQuotient was bundled
+        run: |
+          BUNDLED="$(find build/release/AppDir -name 'libQuotientQt6.so*' -print -quit)"
+          if [ -z "${BUNDLED}" ]; then
+            echo "::error::libQuotientQt6.so was not bundled into the AppDir"
+            exit 1
+          fi
+          echo "Bundled: ${BUNDLED}"
+
+      - name: Smoke-start the packaged AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          APPIMAGE="$(find dist -maxdepth 1 -name '*.AppImage' -print -quit)"
+          if [ -z "${APPIMAGE}" ]; then
+            echo "::error::No AppImage found in dist"
+            exit 1
+          fi
+          set +e
+          # Do not let the runner's install-qt-action environment mask a missing bundled
+          # Qt plugin; the AppImage must start with only its own libraries/plugins.
+          env -u QT_PLUGIN_PATH -u QML2_IMPORT_PATH -u LD_LIBRARY_PATH -u QT_ROOT_DIR \
+            QT_QPA_PLATFORM=offscreen timeout 8 "${APPIMAGE}" \
+            > /tmp/cppwiki-linux-appimage-smoke.log 2>&1
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then
+            cat /tmp/cppwiki-linux-appimage-smoke.log
+            exit "$status"
+          fi
+          echo "AppImage smoke exit=$status"
+          tail -5 /tmp/cppwiki-linux-appimage-smoke.log || true
 
       - name: Upload Linux AppImage
         uses: actions/upload-artifact@v4

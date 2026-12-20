@@ -185,14 +185,19 @@ packages installed by its apt step. It builds the dependency chain, configures t
 `matrix-ci` CMake preset (`CPPWIKI_ENABLE_MATRIX=ON`, server/transcription/call/Couchbase Lite
 off), builds `cppwiki_app` and `cppwiki_backend_matrix_token_tests`, verifies the app links
 against `libQuotientQt6`, runs the wire-contract test and smoke-starts the app offscreen.
-The workflow's Qt module set matches `package-release.yml`:
+The workflow's Qt module set is
 `qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport qtwebsockets`, plus the
-base Qt modules (including Sql, Test and Qml). The apt step includes `libsecret-1-dev`,
-`libsqlite3-dev`, `libssl-dev` and the WebEngine runtime libraries.
+base Qt modules (including Sql, Test and Qml). The release workflow uses the same set and
+additionally installs `qtmultimedia` because the release build enables the call service and
+transcription by default. The apt step includes `libsecret-1-dev`, `libsqlite3-dev`,
+`libssl-dev` and the WebEngine runtime libraries.
 
 The dependency prefix is cached keyed by the script contents and Qt version, so the Rust
-crypto build is paid only on a cold cache. Default builds remain unchanged; enabling Matrix
-in release packages and by default is still a follow-up.
+crypto build is paid only on a cold cache. The Linux `package-release.yml` job applies the
+same bootstrap script, configures the release preset with `CPPWIKI_ENABLE_MATRIX=ON`, verifies
+that the release binary and the AppDir contain `libQuotientQt6`, and smoke-starts the packaged
+AppImage offscreen. Default developer builds and Windows/macOS packages still use Mattermost
+for now, so enabling Matrix by default is still a follow-up.
 
 The clean build also exposed a TextFoundryEngine v0.2.1 link issue unrelated to Matrix:
 `textfoundry_core`'s `engine.cc.o` references `Engine::FullInit()`, whose definition lives in
