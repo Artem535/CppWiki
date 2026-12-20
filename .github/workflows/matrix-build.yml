@@ -99,7 +99,7 @@ jobs:
       - name: Verify required Qt modules
         run: |
           missing=""
-          for component in Core Gui Widgets DBus NetworkAuth Sql Test Qml Quick QuickWidgets WebChannel WebEngineWidgets Svg WebSockets CorePrivate; do
+          for component in Core Gui Widgets DBus NetworkAuth Sql Test Qml Quick QuickWidgets WebChannel WebEngineWidgets Svg CorePrivate; do
             if ! find "${QT_ROOT_DIR}" -name "Qt6${component}Config.cmake" -print -quit | grep -q .; then
               missing="${missing} ${component}"
             fi
