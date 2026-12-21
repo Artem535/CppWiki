@@ -1559,3 +1559,43 @@ target_link_libraries(cppwiki_calendar_plugin_tests
 )
 cppwiki_apply_common_options(cppwiki_calendar_plugin_tests)
 add_test(NAME cppwiki_calendar_plugin_tests COMMAND cppwiki_calendar_plugin_tests)
+
+add_executable(cppwiki_mail_plugin_core_tests
+  mail/mail_plugin_core_test.cc
+)
+target_include_directories(cppwiki_mail_plugin_core_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_mail_plugin_core_tests
+  PRIVATE
+    cppwiki_mail
+    cppwiki_calendar
+    cppwiki_document
+    Qt6::Core
+)
+cppwiki_apply_common_options(cppwiki_mail_plugin_core_tests)
+add_test(NAME cppwiki_mail_plugin_core_tests COMMAND cppwiki_mail_plugin_core_tests)
+
+add_executable(cppwiki_mail_plugin_tests
+  mail/mail_plugin_test.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.h
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.h
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.h
+  ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
+)
+target_include_directories(cppwiki_mail_plugin_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_mail_plugin_tests
+  PRIVATE
+    cppwiki_plugin_mail
+    cppwiki_mail
+    cppwiki_calendar
+    cppwiki_document_access
+    cppwiki_document
+    cppwiki_plugins
+    Qt6::Widgets
+    spdlog::spdlog
+    reflectcpp::reflectcpp
+)
+cppwiki_apply_common_options(cppwiki_mail_plugin_tests)
+add_test(NAME cppwiki_mail_plugin_tests COMMAND cppwiki_mail_plugin_tests)

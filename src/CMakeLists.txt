@@ -330,6 +330,7 @@ qt_add_resources(cppwiki_app cppwiki_icon_resources
         gui/assets/icons/rail-ai-chat.svg
         gui/assets/icons/rail-code.svg
         gui/assets/icons/rail-calendar.svg
+        gui/assets/icons/rail-mail.svg
         gui/assets/icons/document-wiki-page.svg
         gui/assets/icons/document-jupyter-notebook.svg
         gui/assets/icons/document-excalidraw-canvas.svg
@@ -785,6 +786,11 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     endif ()
 endif ()
 
+# Mail core (issue #295).
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(mail)
+endif ()
+
 # Calendar domain core (issue #283).
 if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     add_subdirectory(calendar)
@@ -819,6 +825,17 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
         target_link_libraries(cppwiki_app
                 PRIVATE
                 cppwiki_plugin_calendar
+        )
+    endif ()
+endif ()
+
+# Mail plugin core (issue #295).
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(plugins/mail)
+    if (CPPWIKI_BUILD_DESKTOP_APP)
+        target_link_libraries(cppwiki_app
+                PRIVATE
+                cppwiki_plugin_mail
         )
     endif ()
 endif ()

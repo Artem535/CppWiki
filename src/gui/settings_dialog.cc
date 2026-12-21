@@ -39,6 +39,7 @@
 #include "core/qt_string.h"
 #include "plugins/calendar/calendar_plugin.h"
 #include "plugins/host.h"
+#include "plugins/mail/mail_plugin.h"
 #include "plugins/outline_connector/outline_connector_plugin.h"
 
 namespace cppwiki::gui {
@@ -139,6 +140,7 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent,
   section_control_->addItem(QStringLiteral("AI"));
   section_control_->addItem(QStringLiteral("Outline"));
   section_control_->addItem(QStringLiteral("Calendar"));
+  section_control_->addItem(QStringLiteral("Mail"));
   root_layout->addWidget(section_control_);
 
   section_stack_ = new QStackedWidget(this);
@@ -504,6 +506,24 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent,
   calendar_hint->setWordWrap(true);
   calendar_form_layout->addRow(QString(), calendar_hint);
 
+  QFormLayout* mail_form_layout = nullptr;
+  auto* mail_page = MakeSectionPage(section_stack_, &mail_form_layout);
+  section_stack_->addWidget(mail_page);
+  mail_organizer_name_edit_ = new oclero::qlementine::LineEdit(mail_page);
+  mail_organizer_name_edit_->setText(
+      outline_settings.value(ToQString(plugins::kMailOrganizerNameSettingsKey)).toString());
+  mail_form_layout->addRow(QStringLiteral("Organizer name"), mail_organizer_name_edit_);
+  mail_organizer_email_edit_ = new oclero::qlementine::LineEdit(mail_page);
+  mail_organizer_email_edit_->setText(
+      outline_settings.value(ToQString(plugins::kMailOrganizerEmailSettingsKey)).toString());
+  mail_form_layout->addRow(QStringLiteral("Organizer email"), mail_organizer_email_edit_);
+  auto* mail_hint = new QLabel(
+      QStringLiteral("Used as ORGANIZER in generated iCalendar invitations. EWS transport "
+                     "configuration will be added in the next slice."),
+      mail_page);
+  mail_hint->setWordWrap(true);
+  mail_form_layout->addRow(QString(), mail_hint);
+
   section_control_->setCurrentIndex(0);
   section_stack_->setCurrentIndex(0);
 
@@ -594,6 +614,10 @@ void SettingsDialog::AcceptAndSave() {
     }
     outline_settings.setValue(ToQString(plugins::kCalendarWorkspaceSettingsKey),
                               calendar_workspace);
+    outline_settings.setValue(ToQString(plugins::kMailOrganizerNameSettingsKey),
+                              mail_organizer_name_edit_->text().trimmed());
+    outline_settings.setValue(ToQString(plugins::kMailOrganizerEmailSettingsKey),
+                              mail_organizer_email_edit_->text().trimmed());
     outline_settings.sync();
   }
   if (outline_credentials_) {

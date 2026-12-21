@@ -1,0 +1,151 @@
+= Mail Plugin Core (iCalendar invitations and outbox)
+
+:toc:
+:toclevels: 3
+
+*Status:* Provider-neutral mail core implemented as the first mail slice (issue #295). The
+on-prem EWS transport adapter is the next slice; this one has no network or credential access.
+
+== Purpose
+
+The mail plugin turns a CppWiki `calendarEvent` into an RFC 5545 invitation, persists it in a
+local outbox and lets the user preview, copy or save the `.ics`. It is deliberately provider
+neutral so the same invitation can later be sent through the old on-prem EWS deployment, another
+mail transport, or attached manually.
+
+The target Exchange environment is an old on-prem EWS deployment (Basic/NTLM). The next slice will
+use the ready-made `ews-cpp` component (Apache-2.0) behind the mail plugin and consume this
+outbox. `libical` (MPL-2.0, available through vcpkg) is already used for the iCalendar layer.
+
+== Components
+
+[cols="1,2,3"]
+|===
+|Component |Target |Responsibility
+
+|`src/mail/mail_invitation.*` |`cppwiki_mail`
+|Build `METHOD:REQUEST` VCALENDAR/VEVENT with libical; resolve clients/colleagues/groups to
+attendee emails; convert recurrence to RRULE/EXDATE.
+
+|`src/mail/mail_outbox.*` |`cppwiki_mail`
+|JSON outbox in `plugin-data/outbox.json`: queue, load, remove and update status/error.
+
+|`src/plugins/mail/` |`cppwiki_plugin_mail`
+|Tier A `cppwiki.mail` view plugin: native Mail rail mode, event list, invitation preview,
+copy/save/queue actions and outbox list.
+
+|`Settings -> Mail` |desktop
+|Organizer name and email used as the `ORGANIZER` in generated invitations.
+|===
+
+The plugin manifest grants only document read for `calendarEvent`, `clientProfile`,
+`colleagueProfile` and `colleagueGroup`, plus `plugin-data` storage:
+
+[source,json]
+----
+{
+  "id": "cppwiki.mail",
+  "kind": "view",
+  "contributes": [
+    { "slot": "rail.mode", "id": "mail", "title": "Mail", "surface": "native" }
+  ],
+  "permissions": {
+    "documents": {
+      "read": ["calendarEvent", "clientProfile", "colleagueProfile", "colleagueGroup"]
+    },
+    "filesystem": ["plugin-data"]
+  }
+}
+----
+
+There is no network, credential, document-write or event permission in this slice.
+
+== Invitation model
+
+`BuildMailInvitation` takes a calendar event, its document id, all clients/colleagues/groups, the
+organizer name/email and the event content version as `SEQUENCE`. It returns:
+
+* `event_id`, `event_title`, `subject`, `body`;
+* the generated `ics` text;
+* deduplicated recipients (`name`, `email`);
+* organizer identity.
+
+Recipient resolution:
+
+* client participant → the client profile email;
+* colleague participant → the colleague profile email;
+* group participant → every group member colleague with an email; a group's membership is the
+  named set of colleagues from the calendar slice;
+* emails are deduplicated case-insensitively and the organizer's own email is removed from the
+  attendee list;
+* a missing/unusable direct participant email is a readable error; a group member without an
+  email is skipped, and a group with no usable member is a readable error;
+* an event with no remaining attendees or no valid organizer email is rejected rather than
+  producing an invalid invitation.
+
+The VCALENDAR carries `METHOD:REQUEST`, `VERSION:2.0`, `PRODID` and `CALSCALE`. The VEVENT carries
+`UID` (`<event-id>@cppwiki`), `DTSTAMP`, `DTSTART`, `DTEND`, `SUMMARY`, `DESCRIPTION`, `SEQUENCE`,
+`STATUS:CONFIRMED`, `ORGANIZER`, `ATTENDEE` entries (role required participant, `PARTSTAT=NEEDS-ACTION`, `RSVP=TRUE`) and the recurrence:
+
+* `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY`, optional `INTERVAL`;
+* `BYDAY` for weekly weekdays (ISO 1=Monday … 7=Sunday);
+* `UNTIL` from the event's inclusive end date;
+* one `EXDATE` per occurrence exclusion.
+
+Times are currently emitted as floating local wall-clock values, matching the calendar view's
+local recurrence expansion; the event timezone field is not yet used to shift occurrences across
+DST. The event title/description and organizer name are escaped by libical.
+
+== Outbox
+
+The outbox is `plugin-data/outbox.json`, owned by the mail plugin. Each entry stores an id, the
+whole invitation (event id/title, recipients, subject, body, ICS, organizer), status, error,
+created_at and updated_at. New invitations are queued with status `queued`; no network transport
+sends them yet. The next EWS adapter will consume queued entries and update their status/error
+through `MailOutbox::UpdateStatus`.
+
+The file is written atomically with `QSaveFile`. A missing file is an empty outbox; corrupt JSON
+or an entry without an id is a readable error. The outbox is plugin data, not a workspace
+document, so it is not currently in workspace backup/sync; this can be revisited when EWS
+sending lands.
+
+== Mail view
+
+`cppwiki.mail` contributes a native `rail.mode` "Mail". The view loads all readable calendar
+events and contact documents, lists calendar events and queued invitations, and provides:
+
+* **Create invitation** — builds an invitation from the selected event, opens the preview dialog,
+  and on *Queue invitation* writes it to the outbox. A missing organizer email is shown as a
+  readable error pointing to `Settings -> Mail`.
+* **Preview** — reopens a queued invitation; **Copy .ics** and **Save .ics...** are available both
+  in the preview and on the selected outbox entry.
+* **Delete** — removes a queued invitation from the local outbox.
+* **Refresh** — rereads events/contacts and the outbox.
+
+The shell exposes the native view through `UiRegistry::Activate` and
+`app::PluginViewContext`; if the plugin is absent, the Mail mode shows a readable "not available"
+state. The invitation preview is read-only; subject/body editing and recipient editing are
+follow-ups.
+
+== EWS next slice
+
+The on-prem EWS adapter is tracked separately. Planned shape:
+
+* use `ews-cpp` for EWS SOAP (CalendarItem/Message, create/send, Basic/NTLM);
+* store EWS endpoint/domain/username in plugin settings and the password in the credentials
+  facade;
+* consume queued outbox entries, send invitations through Exchange, update statuses;
+* later add calendar sync (import/update/delete) with a revision/change-key cursor and the same
+  conservative deletion/conflict policy as the calendar domain;
+* resolve the network-permission question: `ews-cpp` uses libcurl, so the adapter must either
+  route through a host-provided transport adapter or be an explicitly reviewed Tier A exception.
+
+== Tests and verification
+
+* `cppwiki_mail_plugin_core_tests` — libical generation/parsing, group expansion, deduplication,
+  RRULE/EXDATE/UNTIL, organizer and recipient errors, outbox round-trip, status update, removal and
+  corrupt-file handling.
+* `cppwiki_mail_plugin_tests` — manifest registration, native Mail view activation, event list and
+  queued invitation display.
+* `cppwiki_mail_plugin_core_tests` and `cppwiki_mail_plugin_tests` are part of the full CTest
+  matrix; final counts are recorded in issue #295 / the MR.

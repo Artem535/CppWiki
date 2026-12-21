@@ -92,6 +92,8 @@ class SettingsDialog final : public QDialog {
   oclero::qlementine::LineEdit* outline_token_edit_ = nullptr;
   QLabel* outline_status_label_ = nullptr;
   oclero::qlementine::LineEdit* calendar_workspace_edit_ = nullptr;
+  oclero::qlementine::LineEdit* mail_organizer_name_edit_ = nullptr;
+  oclero::qlementine::LineEdit* mail_organizer_email_edit_ = nullptr;
   plugins::PluginHost* plugin_host_ = nullptr;
   std::unique_ptr<auth::KeychainCredentials> outline_credentials_;
 };
