@@ -1,109 +1,481 @@
 #include "gui/matrix_chat_page.h"
 
 #include <Quotient/connection.h>
+#include <Quotient/eventitem.h>
+#include <Quotient/events/roomevent.h>
 #include <Quotient/events/roommessageevent.h>
+#include <Quotient/eventstats.h>
 #include <Quotient/room.h>
 #include <Quotient/roommember.h>
 #include <Quotient/settings.h>
 #include <qtkeychain/keychain.h>
 
+#include <QAbstractItemView>
+#include <QColor>
 #include <QCoreApplication>
+#include <QDate>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFontMetrics>
+#include <QFormLayout>
+#include <QFrame>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
+#include <QHashFunctions>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLayoutItem>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocale>
+#include <QPainter>
+#include <QPalette>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QStandardPaths>
-#include <QTextBrowser>
-#include <QTextCursor>
+#include <QStringList>
+#include <QStyle>
+#include <QStyleOptionViewItem>
+#include <QStyledItemDelegate>
+#include <QTextEdit>
 #include <QTimer>
 #include <QUuid>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <cstddef>
+#include <functional>
 #include <limits>
+#include <oclero/qlementine/style/QlementineStyle.hpp>
+#include <oclero/qlementine/style/Theme.hpp>
 #include <utility>
+#include <vector>
 
 #include "backend/backend_client.h"
 
 namespace cppwiki::gui {
+
+namespace {
+
+constexpr int kRoomPreviewRole = Qt::UserRole + 1;
+constexpr int kRoomTimestampRole = Qt::UserRole + 2;
+constexpr int kRoomUnreadRole = Qt::UserRole + 3;
+constexpr int kRoomInitialsRole = Qt::UserRole + 4;
+constexpr int kRoomColorRole = Qt::UserRole + 5;
+constexpr int kRoomTopicRole = Qt::UserRole + 6;
+
+auto AppTheme() -> const oclero::qlementine::Theme& {
+  static const oclero::qlementine::Theme fallback;
+  if (const auto* style = oclero::qlementine::appStyle()) {
+    return style->theme();
+  }
+  return fallback;
+}
+
+auto CssColor(const QColor& color) -> QString {
+  return QStringLiteral("rgba(%1, %2, %3, %4)")
+      .arg(color.red())
+      .arg(color.green())
+      .arg(color.blue())
+      .arg(color.alpha());
+}
+
+auto SecondaryColor(const QColor& color) -> QColor {
+  QColor result = color;
+  result.setAlpha(160);
+  return result;
+}
+
+auto AvatarColor(const QString& key) -> QColor {
+  const auto hash = static_cast<quint32>(qHash(key));
+  return QColor::fromHsv(static_cast<int>(hash % 360u), 120, 185);
+}
+
+auto InitialsFor(const QString& name) -> QString {
+  QString initials;
+  bool atWordStart = true;
+  for (const QChar character : name) {
+    if (!character.isLetterOrNumber()) {
+      atWordStart = true;
+      continue;
+    }
+    if (atWordStart) {
+      initials.append(character.toUpper());
+      atWordStart = false;
+      if (initials.size() >= 2) {
+        break;
+      }
+    }
+  }
+  if (initials.isEmpty()) {
+    initials = QString(name.trimmed().left(1)).toUpper();
+  }
+  return initials;
+}
+
+auto FormatRoomTimestamp(const QDateTime& timestamp) -> QString {
+  if (!timestamp.isValid()) {
+    return {};
+  }
+  const QDateTime local = timestamp.toLocalTime();
+  const QDate today = QDate::currentDate();
+  if (local.date() == today) {
+    return local.time().toString(QStringLiteral("HH:mm"));
+  }
+  if (local.date().year() == today.year()) {
+    return local.toString(QStringLiteral("dd.MM"));
+  }
+  return local.toString(QStringLiteral("dd.MM.yy"));
+}
+
+auto FormatMessageTimestamp(const QDateTime& timestamp) -> QString {
+  return timestamp.isValid() ? timestamp.toLocalTime().time().toString(QStringLiteral("HH:mm"))
+                             : QString();
+}
+
+auto FormatDayLabel(const QDate& date) -> QString {
+  const QDate today = QDate::currentDate();
+  if (date == today) {
+    return QStringLiteral("Today");
+  }
+  if (date == today.addDays(-1)) {
+    return QStringLiteral("Yesterday");
+  }
+  return QLocale(QLocale::English).toString(date, QLocale::LongFormat);
+}
+
+auto MessageBodyFor(const Quotient::RoomMessageEvent* message) -> QString {
+  if (message == nullptr) {
+    return {};
+  }
+  if (message->isRedacted()) {
+    return QStringLiteral("[Message deleted]");
+  }
+  const QString body = message->plainBody();
+  switch (message->msgtype()) {
+    case Quotient::RoomMessageEvent::MsgType::Image:
+      return body.isEmpty() ? QStringLiteral("[Image]") : QStringLiteral("[Image] %1").arg(body);
+    case Quotient::RoomMessageEvent::MsgType::File:
+      return body.isEmpty() ? QStringLiteral("[File]") : QStringLiteral("[File] %1").arg(body);
+    case Quotient::RoomMessageEvent::MsgType::Location:
+      return body.isEmpty() ? QStringLiteral("[Location]")
+                            : QStringLiteral("[Location] %1").arg(body);
+    case Quotient::RoomMessageEvent::MsgType::Video:
+      return body.isEmpty() ? QStringLiteral("[Video]") : QStringLiteral("[Video] %1").arg(body);
+    case Quotient::RoomMessageEvent::MsgType::Audio:
+      return body.isEmpty() ? QStringLiteral("[Audio]") : QStringLiteral("[Audio] %1").arg(body);
+    case Quotient::RoomMessageEvent::MsgType::Emote:
+      return body.isEmpty() ? QStringLiteral("[Emote]") : QStringLiteral("* %1").arg(body);
+    case Quotient::RoomMessageEvent::MsgType::Notice:
+      return body.isEmpty() ? QStringLiteral("[Notice]") : QStringLiteral("[Notice] %1").arg(body);
+    case Quotient::RoomMessageEvent::MsgType::Text:
+    case Quotient::RoomMessageEvent::MsgType::Unknown:
+      return body;
+  }
+  return body;
+}
+
+auto MessagePreviewFor(const Quotient::RoomMessageEvent* message) -> QString {
+  return MessageBodyFor(message).simplified();
+}
+
+class RoomItemDelegate final : public QStyledItemDelegate {
+ public:
+  using QStyledItemDelegate::QStyledItemDelegate;
+
+  auto sizeHint(const QStyleOptionViewItem&, const QModelIndex&) const -> QSize override {
+    return QSize(0, 76);
+  }
+
+  void paint(QPainter* painter, const QStyleOptionViewItem& option,
+             const QModelIndex& index) const override {
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    const auto& theme = AppTheme();
+    const QRect item_rect = option.rect.adjusted(6, 3, -6, -3);
+    const bool selected = option.state.testFlag(QStyle::State_Selected);
+    const bool hovered = option.state.testFlag(QStyle::State_MouseOver);
+    const QColor text = AppTheme().palette.color(QPalette::WindowText);
+    QColor secondary = SecondaryColor(text);
+    QColor name_color = text;
+    QColor snippet_color = secondary;
+    QColor row_color;
+
+    if (selected) {
+      row_color = theme.primaryColor;
+      name_color = theme.primaryColorForeground;
+      snippet_color = theme.primaryColorForeground;
+      snippet_color.setAlpha(200);
+    } else if (hovered) {
+      row_color = theme.backgroundColorMain3;
+    }
+
+    if (row_color.isValid() && row_color.alpha() > 0) {
+      painter->setPen(Qt::NoPen);
+      painter->setBrush(row_color);
+      painter->drawRoundedRect(item_rect, 8, 8);
+    }
+
+    constexpr int avatar_size = 36;
+    const QRect avatar_rect(item_rect.left() + 8,
+                            item_rect.top() + (item_rect.height() - avatar_size) / 2, avatar_size,
+                            avatar_size);
+    QColor avatar_color = index.data(kRoomColorRole).value<QColor>();
+    if (!avatar_color.isValid()) {
+      avatar_color = theme.primaryColor;
+    }
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(avatar_color);
+    painter->drawEllipse(avatar_rect);
+    painter->setFont(theme.fontBold);
+    painter->setPen(theme.primaryColorForeground);
+    painter->drawText(avatar_rect, Qt::AlignCenter, index.data(kRoomInitialsRole).toString());
+
+    const int text_left = avatar_rect.right() + 12;
+    const int text_right = item_rect.right() - 8;
+    const QRect name_rect(text_left, item_rect.top() + 8, std::max(0, text_right - text_left), 20);
+    const QRect snippet_rect(text_left, item_rect.top() + 34, std::max(0, text_right - text_left),
+                             18);
+
+    QFont name_font = theme.fontBold;
+    painter->setFont(name_font);
+    const QFontMetrics name_metrics(name_font);
+    const QFont caption_font = theme.fontCaption;
+    const QFontMetrics caption_metrics(caption_font);
+    const QString time_text = index.data(kRoomTimestampRole).toString();
+    const int time_width =
+        time_text.isEmpty() ? 0 : caption_metrics.horizontalAdvance(time_text) + 6;
+    int name_width = name_rect.width();
+    if (time_width > 0) {
+      const QRect time_rect(text_right - time_width, name_rect.top(), time_width,
+                            name_rect.height());
+      painter->setFont(caption_font);
+      painter->setPen(selected ? theme.primaryColorForeground : secondary);
+      painter->drawText(time_rect, Qt::AlignRight | Qt::AlignVCenter, time_text);
+      name_width = std::max(0, time_rect.left() - name_rect.left() - 6);
+    }
+    painter->setFont(name_font);
+    painter->setPen(name_color);
+    painter->drawText(name_rect, Qt::AlignLeft | Qt::AlignVCenter,
+                      name_metrics.elidedText(index.data(Qt::DisplayRole).toString(),
+                                              Qt::ElideRight, name_width));
+
+    const int unread = index.data(kRoomUnreadRole).toInt();
+    int snippet_width = snippet_rect.width();
+    if (unread > 0) {
+      const QString badge_text = unread > 99 ? QStringLiteral("99+") : QString::number(unread);
+      const QFont badge_font = theme.fontBold;
+      const QFontMetrics badge_metrics(badge_font);
+      const int badge_width = std::max(20, badge_metrics.horizontalAdvance(badge_text) + 10);
+      constexpr int badge_height = 18;
+      const QRect badge_rect(text_right - badge_width, item_rect.bottom() - badge_height - 7,
+                             badge_width, badge_height);
+      const QColor badge_color = selected ? theme.primaryColorForeground : theme.primaryColor;
+      const QColor badge_text_color = selected ? theme.primaryColor : theme.primaryColorForeground;
+      painter->setPen(Qt::NoPen);
+      painter->setBrush(badge_color);
+      painter->drawRoundedRect(badge_rect, 9, 9);
+      painter->setFont(badge_font);
+      painter->setPen(badge_text_color);
+      painter->drawText(badge_rect, Qt::AlignCenter, badge_text);
+      snippet_width = std::max(0, badge_rect.left() - snippet_rect.left() - 6);
+    }
+
+    const QFont snippet_font = theme.fontRegular;
+    const QFontMetrics snippet_metrics(snippet_font);
+    painter->setFont(snippet_font);
+    painter->setPen(snippet_color);
+    painter->drawText(snippet_rect, Qt::AlignLeft | Qt::AlignVCenter,
+                      snippet_metrics.elidedText(index.data(kRoomPreviewRole).toString(),
+                                                 Qt::ElideRight, snippet_width));
+    painter->restore();
+  }
+};
+
+class ComposerEdit final : public QTextEdit {
+ public:
+  explicit ComposerEdit(QWidget* parent = nullptr) : QTextEdit(parent) {
+    setAcceptRichText(false);
+    setTabChangesFocus(true);
+    setFrameShape(QFrame::NoFrame);
+  }
+
+  std::function<void()> on_send;
+
+ protected:
+  void keyPressEvent(QKeyEvent* event) override {
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+        !event->modifiers().testFlag(Qt::ShiftModifier)) {
+      if (on_send) {
+        on_send();
+      }
+      event->accept();
+      return;
+    }
+    QTextEdit::keyPressEvent(event);
+  }
+};
+
+struct MessagePresentation {
+  QString author;
+  QString body;
+  QString meta;
+  QString initials;
+  QColor avatar_color;
+  bool own = false;
+  bool show_header = true;
+  bool pending = false;
+  bool failed = false;
+};
+
+auto CreateMessageWidget(const MessagePresentation& message, const QColor& text_color,
+                         QWidget* parent) -> QWidget* {
+  const auto& theme = AppTheme();
+  const QColor secondary = SecondaryColor(text_color);
+
+  auto* row = new QWidget(parent);
+  auto* row_layout = new QHBoxLayout(row);
+  row_layout->setContentsMargins(0, 0, 0, 0);
+  row_layout->setSpacing(10);
+
+  auto* message_column = new QWidget(row);
+  message_column->setMaximumWidth(620);
+  message_column->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+  auto* column_layout = new QVBoxLayout(message_column);
+  column_layout->setContentsMargins(0, 0, 0, 0);
+  column_layout->setSpacing(3);
+
+  if (message.show_header && !message.own) {
+    auto* author_label = new QLabel(message.author, message_column);
+    author_label->setFont(theme.fontBold);
+    author_label->setTextFormat(Qt::PlainText);
+    author_label->setStyleSheet(
+        QStringLiteral("background: transparent; color: %1;").arg(CssColor(secondary)));
+    column_layout->addWidget(author_label, 0, Qt::AlignLeft);
+  }
+
+  auto* bubble = new QFrame(message_column);
+  bubble->setObjectName(QStringLiteral("messageBubble"));
+  bubble->setAttribute(Qt::WA_StyledBackground, true);
+  auto* bubble_layout = new QVBoxLayout(bubble);
+  bubble_layout->setContentsMargins(12, 8, 12, 8);
+
+  auto* body_label = new QLabel(message.body, bubble);
+  body_label->setWordWrap(true);
+  body_label->setTextFormat(Qt::PlainText);
+  body_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  body_label->setFont(theme.fontRegular);
+  const QFontMetrics body_metrics(theme.fontRegular);
+  int body_width = 0;
+  for (const QString& line : message.body.split(QLatin1Char('\n'))) {
+    body_width = std::max(body_width, body_metrics.horizontalAdvance(line));
+  }
+  body_label->setFixedWidth(qBound(80, body_width + 4, 520));
+  const QColor body_color = message.own ? theme.primaryColorForeground : text_color;
+  body_label->setStyleSheet(
+      QStringLiteral("background: transparent; color: %1;").arg(CssColor(body_color)));
+  bubble_layout->addWidget(body_label);
+
+  QColor bubble_color = message.own ? theme.primaryColor : theme.backgroundColorMain3;
+  if (message.failed) {
+    bubble_color = theme.statusColorError;
+  } else if (message.pending) {
+    bubble_color.setAlpha(180);
+  }
+  bubble->setStyleSheet(QStringLiteral("QFrame#messageBubble { background-color: %1; "
+                                       "border-radius: 12px; }")
+                            .arg(CssColor(bubble_color)));
+  column_layout->addWidget(bubble, 0, message.own ? Qt::AlignRight : Qt::AlignLeft);
+
+  if (!message.meta.isEmpty()) {
+    auto* meta_label = new QLabel(message.meta, message_column);
+    meta_label->setFont(theme.fontCaption);
+    const QColor meta_color = message.failed ? theme.statusColorError : secondary;
+    meta_label->setStyleSheet(
+        QStringLiteral("background: transparent; color: %1;").arg(CssColor(meta_color)));
+    column_layout->addWidget(meta_label, 0, message.own ? Qt::AlignRight : Qt::AlignLeft);
+  }
+
+  if (!message.own) {
+    auto* avatar = new QLabel(message.initials, row);
+    avatar->setFixedSize(32, 32);
+    avatar->setAlignment(Qt::AlignCenter);
+    avatar->setFont(theme.fontBold);
+    avatar->setStyleSheet(
+        QStringLiteral("background-color: %1; color: %2; border-radius: 16px;")
+            .arg(CssColor(message.avatar_color), CssColor(theme.primaryColorForeground)));
+    row_layout->addWidget(avatar, 0, Qt::AlignTop);
+    row_layout->addWidget(message_column, 0);
+    row_layout->addStretch(1);
+  } else {
+    row_layout->addStretch(1);
+    row_layout->addWidget(message_column, 0);
+  }
+  return row;
+}
+
+auto CreateDateSeparator(const QDate& date, const QColor& text_color, QWidget* parent) -> QWidget* {
+  auto* separator = new QWidget(parent);
+  auto* layout = new QHBoxLayout(separator);
+  layout->setContentsMargins(0, 6, 0, 6);
+  auto* label = new QLabel(FormatDayLabel(date), separator);
+  label->setFont(AppTheme().fontCaption);
+  label->setStyleSheet(QStringLiteral("color: %1; background: transparent;")
+                           .arg(CssColor(SecondaryColor(text_color))));
+  layout->addStretch(1);
+  layout->addWidget(label);
+  layout->addStretch(1);
+  return separator;
+}
+
+}  // namespace
 
 MatrixChatPage::MatrixChatPage(QWidget* parent) : QWidget(parent) {
   setObjectName(QStringLiteral("matrixChatPage"));
   setAttribute(Qt::WA_StyledBackground, true);
 
   auto* root_layout = new QVBoxLayout(this);
-  root_layout->setContentsMargins(12, 12, 12, 12);
-  root_layout->setSpacing(8);
+  root_layout->setContentsMargins(0, 0, 0, 0);
+  root_layout->setSpacing(0);
+  view_stack_ = new QStackedWidget(this);
+  root_layout->addWidget(view_stack_);
 
-  auto* connect_row = new QHBoxLayout();
-  auto* homeserver_label = new QLabel(QStringLiteral("Homeserver"), this);
-  homeserver_edit_ = new QLineEdit(this);
-  homeserver_edit_->setPlaceholderText(QStringLiteral("https://matrix.example.com"));
-  homeserver_edit_->setClearButtonEnabled(true);
-  auto* user_label = new QLabel(QStringLiteral("User ID"), this);
-  user_edit_ = new QLineEdit(this);
-  user_edit_->setPlaceholderText(QStringLiteral("@user:example.com"));
-  auto* password_label = new QLabel(QStringLiteral("Password"), this);
-  password_edit_ = new QLineEdit(this);
-  password_edit_->setEchoMode(QLineEdit::Password);
-  password_edit_->setPlaceholderText(QStringLiteral("Password"));
-  connect_button_ = new QPushButton(QStringLiteral("Connect"), this);
-  sso_button_ = new QPushButton(QStringLiteral("Sign in with SSO"), this);
-  connect_row->addWidget(homeserver_label);
-  connect_row->addWidget(homeserver_edit_, 1);
-  connect_row->addWidget(user_label);
-  connect_row->addWidget(user_edit_, 1);
-  connect_row->addWidget(password_label);
-  connect_row->addWidget(password_edit_, 1);
-  connect_row->addWidget(connect_button_);
-  connect_row->addWidget(sso_button_);
-  root_layout->addLayout(connect_row);
+  // MainWindow (and therefore this page) is constructed before Application installs the
+  // Qlementine dark theme. Build the UI on the first event-loop turn so the themed colours
+  // and fonts are final; otherwise the page caches the default light theme.
+  QTimer::singleShot(0, this, [this]() { InitializeUi(); });
+}
 
-  status_label_ = new QLabel(
-      QStringLiteral("Enter a Matrix homeserver + user id + password, or use Sign in with SSO "
-                     "and finish the login in your browser."),
-      this);
-  status_label_->setWordWrap(true);
-  root_layout->addWidget(status_label_);
+void MatrixChatPage::InitializeUi() {
+  if (ui_initialized_) {
+    return;
+  }
+  ui_initialized_ = true;
 
-  auto* splitter = new QSplitter(Qt::Horizontal, this);
-  room_list_ = new QListWidget(splitter);
-  room_list_->setMaximumWidth(280);
-  transcript_ = new QTextBrowser(splitter);
-  transcript_->setOpenExternalLinks(false);
-  transcript_->setReadOnly(true);
-  splitter->addWidget(room_list_);
-  splitter->addWidget(transcript_);
-  splitter->setStretchFactor(0, 0);
-  splitter->setStretchFactor(1, 1);
-  root_layout->addWidget(splitter, 1);
-
-  auto* compose_row = new QHBoxLayout();
-  message_edit_ = new QLineEdit(this);
-  message_edit_->setPlaceholderText(QStringLiteral("Select a room to start chatting"));
-  message_edit_->setEnabled(false);
-  send_button_ = new QPushButton(QStringLiteral("Send"), this);
-  send_button_->setEnabled(false);
-  compose_row->addWidget(message_edit_, 1);
-  compose_row->addWidget(send_button_);
-  root_layout->addLayout(compose_row);
+  BuildAuthView();
+  BuildChatView();
+  view_stack_->setCurrentWidget(auth_view_);
 
   connect(connect_button_, &QPushButton::clicked, this, [this]() { Connect(); });
   connect(sso_button_, &QPushButton::clicked, this, [this]() { ConnectWithSso(); });
   connect(password_edit_, &QLineEdit::returnPressed, this, [this]() { Connect(); });
   connect(room_list_, &QListWidget::currentItemChanged, this,
           [this](QListWidgetItem*, QListWidgetItem*) { OnRoomSelected(); });
-  connect(message_edit_, &QLineEdit::returnPressed, this, [this]() { SendMessage(); });
+  connect(room_search_, &QLineEdit::textChanged, this, [this](const QString&) { FilterRooms(); });
+  connect(message_edit_, &QTextEdit::textChanged, this, [this]() { UpdateComposerState(); });
   connect(send_button_, &QPushButton::clicked, this, [this]() { SendMessage(); });
 
+  if (backend_client_ != nullptr && backend_client_->HasAccessToken() &&
+      !backend_client_->BaseUrl().trimmed().isEmpty()) {
+    RequestBrokerToken();
+  }
   RestoreSession();
 }
 
@@ -113,8 +485,285 @@ MatrixChatPage::~MatrixChatPage() {
   }
 }
 
+void MatrixChatPage::BuildAuthView() {
+  const auto& theme = AppTheme();
+  const QColor text = AppTheme().palette.color(QPalette::WindowText);
+  const QColor secondary = SecondaryColor(text);
+
+  auth_view_ = new QWidget(this);
+  auth_view_->setObjectName(QStringLiteral("matrixAuthView"));
+  auth_view_->setAttribute(Qt::WA_StyledBackground, true);
+  auth_view_->setStyleSheet(QStringLiteral("QWidget#matrixAuthView { background-color: %1; }")
+                                .arg(CssColor(theme.backgroundColorMain1)));
+  auto* auth_layout = new QVBoxLayout(auth_view_);
+  auth_layout->setContentsMargins(24, 24, 24, 24);
+  auth_layout->setSpacing(0);
+
+  auto* card = new QFrame(auth_view_);
+  card->setObjectName(QStringLiteral("matrixAuthCard"));
+  card->setAttribute(Qt::WA_StyledBackground, true);
+  card->setMinimumWidth(420);
+  card->setMaximumWidth(560);
+  card->setStyleSheet(QStringLiteral("QFrame#matrixAuthCard { background-color: %1; "
+                                     "border: 1px solid %2; border-radius: 16px; }")
+                          .arg(CssColor(theme.backgroundColorMain2), CssColor(theme.borderColor)));
+  auto* card_layout = new QVBoxLayout(card);
+  card_layout->setContentsMargins(30, 28, 30, 28);
+  card_layout->setSpacing(14);
+
+  auto* title = new QLabel(QStringLiteral("Chat"), card);
+  title->setFont(theme.fontH3);
+  auto* subtitle = new QLabel(
+      QStringLiteral("Your CppWiki login opens Matrix automatically. The manual sign-in below "
+                     "is only a fallback."),
+      card);
+  subtitle->setWordWrap(true);
+  subtitle->setStyleSheet(
+      QStringLiteral("background: transparent; color: %1;").arg(CssColor(secondary)));
+  card_layout->addWidget(title);
+  card_layout->addWidget(subtitle);
+
+  homeserver_edit_ = new QLineEdit(card);
+  homeserver_edit_->setPlaceholderText(QStringLiteral("https://matrix.example.com"));
+  homeserver_edit_->setClearButtonEnabled(true);
+  user_edit_ = new QLineEdit(card);
+  user_edit_->setPlaceholderText(QStringLiteral("@user:example.com"));
+  password_edit_ = new QLineEdit(card);
+  password_edit_->setEchoMode(QLineEdit::Password);
+  password_edit_->setPlaceholderText(QStringLiteral("Password"));
+
+  auto* form = new QFormLayout();
+  form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+  form->setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
+  form->setHorizontalSpacing(14);
+  form->setVerticalSpacing(10);
+  form->addRow(QStringLiteral("Homeserver"), homeserver_edit_);
+  form->addRow(QStringLiteral("User ID"), user_edit_);
+  form->addRow(QStringLiteral("Password"), password_edit_);
+  card_layout->addLayout(form);
+
+  connect_button_ = new QPushButton(QStringLiteral("Connect"), card);
+  sso_button_ = new QPushButton(QStringLiteral("Sign in with SSO"), card);
+  auto* button_row = new QHBoxLayout();
+  button_row->setContentsMargins(0, 0, 0, 0);
+  button_row->addWidget(sso_button_);
+  button_row->addStretch(1);
+  button_row->addWidget(connect_button_);
+  card_layout->addLayout(button_row);
+
+  status_label_ = new QLabel(
+      QStringLiteral("Enter a Matrix homeserver, user id and password, or use Sign in with SSO "
+                     "and finish the login in your browser."),
+      card);
+  status_label_->setWordWrap(true);
+  status_label_->setStyleSheet(
+      QStringLiteral("background: transparent; color: %1;").arg(CssColor(secondary)));
+  card_layout->addWidget(status_label_);
+
+  auth_layout->addStretch(1);
+  auth_layout->addWidget(card, 0, Qt::AlignHCenter);
+  auth_layout->addStretch(1);
+  view_stack_->addWidget(auth_view_);
+}
+
+void MatrixChatPage::BuildChatView() {
+  const auto& theme = AppTheme();
+  const QColor text = AppTheme().palette.color(QPalette::WindowText);
+  const QColor secondary = SecondaryColor(text);
+
+  chat_view_ = new QWidget(this);
+  chat_view_->setObjectName(QStringLiteral("matrixChatView"));
+  chat_view_->setAttribute(Qt::WA_StyledBackground, true);
+  chat_view_->setStyleSheet(QStringLiteral("QWidget#matrixChatView { background-color: %1; }")
+                                .arg(CssColor(theme.backgroundColorMain1)));
+  auto* chat_layout = new QHBoxLayout(chat_view_);
+  chat_layout->setContentsMargins(0, 0, 0, 0);
+  chat_layout->setSpacing(0);
+
+  auto* splitter = new QSplitter(Qt::Horizontal, chat_view_);
+  splitter->setObjectName(QStringLiteral("matrixChatSplitter"));
+  splitter->setChildrenCollapsible(false);
+  splitter->setHandleWidth(1);
+
+  auto* room_panel = new QFrame(splitter);
+  room_panel->setObjectName(QStringLiteral("matrixRoomPanel"));
+  room_panel->setAttribute(Qt::WA_StyledBackground, true);
+  room_panel->setMinimumWidth(260);
+  room_panel->setMaximumWidth(360);
+  room_panel->setStyleSheet(
+      QStringLiteral("QFrame#matrixRoomPanel { background-color: %1; "
+                     "border-right: 1px solid %2; }")
+          .arg(CssColor(theme.backgroundColorMain2), CssColor(theme.borderColor)));
+  auto* room_layout = new QVBoxLayout(room_panel);
+  room_layout->setContentsMargins(0, 0, 0, 0);
+  room_layout->setSpacing(0);
+
+  auto* room_header = new QWidget(room_panel);
+  auto* room_header_layout = new QVBoxLayout(room_header);
+  room_header_layout->setContentsMargins(18, 18, 18, 10);
+  room_header_layout->setSpacing(5);
+  auto* room_heading = new QLabel(QStringLiteral("Chat"), room_header);
+  room_heading->setFont(theme.fontH4);
+  room_header_layout->addWidget(room_heading);
+  account_label_ = new QLabel(room_header);
+  account_label_->setFont(theme.fontCaption);
+  account_label_->setStyleSheet(
+      QStringLiteral("background: transparent; color: %1;").arg(CssColor(secondary)));
+  account_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  room_header_layout->addWidget(account_label_);
+  room_search_ = new QLineEdit(room_header);
+  room_search_->setPlaceholderText(QStringLiteral("Search rooms"));
+  room_search_->setClearButtonEnabled(true);
+  room_header_layout->addWidget(room_search_);
+  room_layout->addWidget(room_header);
+
+  room_empty_label_ = new QLabel(QStringLiteral("No rooms yet"), room_panel);
+  room_empty_label_->setAlignment(Qt::AlignCenter);
+  room_empty_label_->setWordWrap(true);
+  room_empty_label_->setStyleSheet(
+      QStringLiteral("background: transparent; color: %1;").arg(CssColor(secondary)));
+  room_layout->addWidget(room_empty_label_);
+
+  room_list_ = new QListWidget(room_panel);
+  room_list_->setObjectName(QStringLiteral("matrixRoomList"));
+  room_list_->setFrameShape(QFrame::NoFrame);
+  room_list_->setSelectionMode(QAbstractItemView::SingleSelection);
+  room_list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  room_list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+  room_list_->setUniformItemSizes(true);
+  room_list_->setMouseTracking(true);
+  room_list_->setSpacing(2);
+  room_list_->setItemDelegate(new RoomItemDelegate(room_list_));
+  room_list_->setStyleSheet(
+      QStringLiteral("QListWidget#matrixRoomList { background: transparent; border: none; }"));
+  room_list_->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+  room_layout->addWidget(room_list_, 1);
+
+  auto* conversation_panel = new QFrame(splitter);
+  conversation_panel->setObjectName(QStringLiteral("matrixConversationPanel"));
+  conversation_panel->setAttribute(Qt::WA_StyledBackground, true);
+  conversation_panel->setMinimumWidth(400);
+  conversation_panel->setStyleSheet(
+      QStringLiteral("QFrame#matrixConversationPanel { background-color: %1; }")
+          .arg(CssColor(theme.backgroundColorMain1)));
+  auto* conversation_layout = new QVBoxLayout(conversation_panel);
+  conversation_layout->setContentsMargins(0, 0, 0, 0);
+  conversation_layout->setSpacing(0);
+
+  auto* conversation_header = new QWidget(conversation_panel);
+  auto* conversation_header_layout = new QVBoxLayout(conversation_header);
+  conversation_header_layout->setContentsMargins(24, 18, 24, 12);
+  conversation_header_layout->setSpacing(4);
+  room_title_label_ = new QLabel(QStringLiteral("Select a chat"), conversation_header);
+  room_title_label_->setFont(theme.fontH4);
+  room_title_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  room_meta_label_ = new QLabel(conversation_header);
+  room_meta_label_->setFont(theme.fontCaption);
+  room_meta_label_->setWordWrap(true);
+  room_meta_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  room_meta_label_->setStyleSheet(
+      QStringLiteral("background: transparent; color: %1;").arg(CssColor(secondary)));
+  conversation_header_layout->addWidget(room_title_label_);
+  conversation_header_layout->addWidget(room_meta_label_);
+  conversation_layout->addWidget(conversation_header);
+
+  message_scroll_ = new QScrollArea(conversation_panel);
+  message_scroll_->setObjectName(QStringLiteral("matrixMessageScroll"));
+  message_scroll_->setWidgetResizable(true);
+  message_scroll_->setFrameShape(QFrame::NoFrame);
+  message_scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  message_scroll_->setStyleSheet(
+      QStringLiteral("QScrollArea#matrixMessageScroll { background: transparent; border: none; }"));
+  message_scroll_->viewport()->setStyleSheet(QStringLiteral("background: transparent;"));
+  message_container_ = new QWidget(message_scroll_);
+  message_container_->setObjectName(QStringLiteral("matrixMessageContainer"));
+  message_container_->setStyleSheet(QStringLiteral("background: transparent;"));
+  message_layout_ = new QVBoxLayout(message_container_);
+  message_layout_->setContentsMargins(24, 8, 24, 12);
+  message_layout_->setSpacing(10);
+  message_scroll_->setWidget(message_container_);
+  conversation_layout->addWidget(message_scroll_, 1);
+
+  auto* composer_wrapper = new QWidget(conversation_panel);
+  auto* composer_wrapper_layout = new QVBoxLayout(composer_wrapper);
+  composer_wrapper_layout->setContentsMargins(20, 8, 20, 4);
+  composer_wrapper_layout->setSpacing(0);
+  auto* composer_frame = new QFrame(composer_wrapper);
+  composer_frame->setObjectName(QStringLiteral("matrixComposer"));
+  composer_frame->setAttribute(Qt::WA_StyledBackground, true);
+  composer_frame->setStyleSheet(
+      QStringLiteral("QFrame#matrixComposer { background-color: %1; "
+                     "border: 1px solid %2; border-radius: 12px; }")
+          .arg(CssColor(theme.backgroundColorMain2), CssColor(theme.borderColor)));
+  auto* composer_layout = new QHBoxLayout(composer_frame);
+  composer_layout->setContentsMargins(12, 8, 8, 8);
+  composer_layout->setSpacing(8);
+  auto* composer = new ComposerEdit(composer_frame);
+  composer->on_send = [this]() { SendMessage(); };
+  message_edit_ = composer;
+  message_edit_->setPlaceholderText(QStringLiteral("Select a chat to start messaging"));
+  message_edit_->setEnabled(false);
+  message_edit_->setFixedHeight(48);
+  message_edit_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  message_edit_->setStyleSheet(QStringLiteral("QTextEdit { background: transparent; border: none; "
+                                              "color: %1; padding: 2px; }")
+                                   .arg(CssColor(text)));
+  composer_layout->addWidget(message_edit_, 1);
+  send_button_ = new QPushButton(QStringLiteral("Send"), composer_frame);
+  send_button_->setEnabled(false);
+  send_button_->setCursor(Qt::PointingHandCursor);
+  send_button_->setStyleSheet(
+      QStringLiteral("QPushButton { background-color: %1; color: %2; border: none; "
+                     "border-radius: 8px; padding: 8px 16px; font-weight: 600; } "
+                     "QPushButton:hover { background-color: %3; } "
+                     "QPushButton:pressed { background-color: %4; } "
+                     "QPushButton:disabled { background-color: %5; color: %6; }")
+          .arg(CssColor(theme.primaryColor), CssColor(theme.primaryColorForeground),
+               CssColor(theme.primaryColorHovered), CssColor(theme.primaryColorPressed),
+               CssColor(theme.primaryColorDisabled),
+               CssColor(theme.primaryColorForegroundDisabled)));
+  composer_layout->addWidget(send_button_, 0, Qt::AlignBottom);
+  composer_wrapper_layout->addWidget(composer_frame);
+  conversation_layout->addWidget(composer_wrapper);
+
+  chat_status_label_ = new QLabel(conversation_panel);
+  chat_status_label_->setWordWrap(true);
+  chat_status_label_->setFont(theme.fontCaption);
+  chat_status_label_->setStyleSheet(
+      QStringLiteral("background: transparent; color: %1;").arg(CssColor(secondary)));
+  chat_status_label_->setVisible(false);
+  auto* status_wrapper = new QWidget(conversation_panel);
+  auto* status_wrapper_layout = new QVBoxLayout(status_wrapper);
+  status_wrapper_layout->setContentsMargins(24, 0, 24, 12);
+  status_wrapper_layout->addWidget(chat_status_label_);
+  conversation_layout->addWidget(status_wrapper);
+
+  splitter->addWidget(room_panel);
+  splitter->addWidget(conversation_panel);
+  splitter->setStretchFactor(0, 0);
+  splitter->setStretchFactor(1, 1);
+  splitter->setSizes({300, 900});
+  chat_layout->addWidget(splitter);
+  view_stack_->addWidget(chat_view_);
+}
+
+void MatrixChatPage::ShowAuthView() {
+  if (view_stack_ != nullptr && auth_view_ != nullptr) {
+    view_stack_->setCurrentWidget(auth_view_);
+  }
+}
+
+void MatrixChatPage::ShowChatView() {
+  if (view_stack_ != nullptr && chat_view_ != nullptr) {
+    view_stack_->setCurrentWidget(chat_view_);
+  }
+}
+
 void MatrixChatPage::SetBackendClient(backend::BackendClient* backend) {
   backend_client_ = backend;
+  if (!ui_initialized_) {
+    return;
+  }
   if (backend_client_ != nullptr && backend_client_->HasAccessToken() &&
       !backend_client_->BaseUrl().trimmed().isEmpty()) {
     RequestBrokerToken();
@@ -133,7 +782,7 @@ auto MatrixChatPage::DeviceId() const -> QString {
 }
 
 void MatrixChatPage::RequestBrokerToken(bool force) {
-  if (backend_client_ == nullptr || broker_request_in_flight_) {
+  if (!ui_initialized_ || backend_client_ == nullptr || broker_request_in_flight_) {
     return;
   }
   if (!force && connection_ != nullptr && connection_->isLoggedIn()) {
@@ -157,6 +806,9 @@ void MatrixChatPage::RequestBrokerToken(bool force) {
 }
 
 void MatrixChatPage::HandleAuthTokenChanged(const QString& access_token) {
+  if (!ui_initialized_) {
+    return;
+  }
   if (!access_token.trimmed().isEmpty()) {
     RequestBrokerToken();
     return;
@@ -179,6 +831,8 @@ void MatrixChatPage::HandleAuthTokenChanged(const QString& access_token) {
   }
   ResetForConnect();
   SetStatus(QStringLiteral("Signed out of CppWiki; Matrix chat is disconnected."));
+  connect_button_->setEnabled(true);
+  sso_button_->setEnabled(true);
 }
 
 void MatrixChatPage::RevokeBrokerSession(const QString& session_id) {
@@ -286,7 +940,13 @@ void MatrixChatPage::ApplyBrokerToken(const backend::MatrixTokenResult& result) 
 }
 
 void MatrixChatPage::SetStatus(const QString& message) {
-  status_label_->setText(message);
+  if (status_label_ != nullptr) {
+    status_label_->setText(message);
+  }
+  if (chat_status_label_ != nullptr) {
+    chat_status_label_->setText(message);
+    chat_status_label_->setVisible(!message.trimmed().isEmpty());
+  }
 }
 
 void MatrixChatPage::RestoreSession() {
@@ -334,6 +994,7 @@ void MatrixChatPage::RestoreSession() {
 void MatrixChatPage::ResetForConnect() {
   connect_button_->setEnabled(false);
   sso_button_->setEnabled(false);
+  ShowAuthView();
   selected_room_id_.clear();
   for (const auto& room_connection : room_connections_) {
     QObject::disconnect(room_connection);
@@ -343,16 +1004,26 @@ void MatrixChatPage::ResetForConnect() {
     const QSignalBlocker blocker(room_list_);
     room_list_->clear();
   }
-  transcript_->clear();
+  {
+    const QSignalBlocker blocker(room_search_);
+    room_search_->clear();
+  }
+  if (room_empty_label_ != nullptr) {
+    room_empty_label_->setText(QStringLiteral("No rooms yet"));
+    room_empty_label_->setVisible(true);
+  }
+  ClearMessageList();
+  room_title_label_->setText(QStringLiteral("Select a chat"));
+  room_meta_label_->clear();
   message_edit_->clear();
-  message_edit_->setEnabled(false);
-  message_edit_->setPlaceholderText(QStringLiteral("Select a room to start chatting"));
-  send_button_->setEnabled(false);
+  message_edit_->setPlaceholderText(QStringLiteral("Select a chat to start messaging"));
+  UpdateComposerState();
   if (connection_ != nullptr) {
     connection_->stopSync();
     connection_->deleteLater();
     connection_ = nullptr;
   }
+  UpdateAccountLabel();
 }
 
 auto MatrixChatPage::CreateConnection(std::uint64_t generation, const QUrl& homeserver)
@@ -366,6 +1037,8 @@ auto MatrixChatPage::CreateConnection(std::uint64_t generation, const QUrl& home
       return;
     }
     SetStatus(QStringLiteral("Connected as %1").arg(active->userId()));
+    ShowChatView();
+    UpdateAccountLabel();
     password_edit_->clear();
     Quotient::AccountSettings account(active->userId());
     account.setHomeserver(active->homeserver());
@@ -382,6 +1055,9 @@ auto MatrixChatPage::CreateConnection(std::uint64_t generation, const QUrl& home
             SetStatus(QStringLiteral("Matrix login failed: %1").arg(message));
             connect_button_->setEnabled(true);
             sso_button_->setEnabled(true);
+            if (!active->isLoggedIn()) {
+              ShowAuthView();
+            }
           });
   connect(active, &Quotient::Connection::resolveError, this,
           [this, generation, active](const QString& error) {
@@ -391,6 +1067,9 @@ auto MatrixChatPage::CreateConnection(std::uint64_t generation, const QUrl& home
             SetStatus(QStringLiteral("Could not resolve the Matrix homeserver: %1").arg(error));
             connect_button_->setEnabled(true);
             sso_button_->setEnabled(true);
+            if (!active->isLoggedIn()) {
+              ShowAuthView();
+            }
           });
   connect(active, &Quotient::Connection::syncError, this,
           [this, generation, active](const QString& message, const QString&) {
@@ -400,6 +1079,9 @@ auto MatrixChatPage::CreateConnection(std::uint64_t generation, const QUrl& home
             SetStatus(QStringLiteral("Matrix sync failed: %1").arg(message));
             connect_button_->setEnabled(true);
             sso_button_->setEnabled(true);
+            if (!active->isLoggedIn()) {
+              ShowAuthView();
+            }
           });
   connect(active, &Quotient::Connection::syncDone, this, [this, generation, active]() {
     if (generation != connection_generation_ || active != connection_) {
@@ -473,42 +1155,166 @@ void MatrixChatPage::RefreshRooms() {
   if (connection_ == nullptr) {
     return;
   }
+
+  struct RoomRow {
+    Quotient::Room* room = nullptr;
+    QString name;
+    QString preview;
+    QString timestamp;
+    QString topic;
+    QString initials;
+    QColor color;
+    QDateTime last_timestamp;
+    int unread = 0;
+  };
+
   const QString previous = selected_room_id_;
-  qsizetype restore_row = -1;
+  const QString query = room_search_ != nullptr ? room_search_->text().trimmed() : QString();
+  std::vector<RoomRow> rows;
+  const auto rooms = connection_->allRooms();
+  rows.reserve(static_cast<std::size_t>(rooms.size()));
+  for (Quotient::Room* room : rooms) {
+    if (room == nullptr) {
+      continue;
+    }
+    RoomRow row;
+    row.room = room;
+    row.name = room->displayName().isEmpty() ? room->id() : room->displayName();
+    row.topic = room->topic();
+    row.color = AvatarColor(room->id());
+    row.initials = InitialsFor(row.name);
+
+    const Quotient::RoomMessageEvent* last_message = nullptr;
+    for (auto it = room->messageEvents().crbegin(); it != room->messageEvents().crend(); ++it) {
+      const auto* message = Quotient::eventCast<const Quotient::RoomMessageEvent>(it->event());
+      if (message != nullptr && !message->isRedacted()) {
+        last_message = message;
+        break;
+      }
+    }
+    if (last_message == nullptr) {
+      for (auto it = room->pendingEvents().rbegin(); it != room->pendingEvents().rend(); ++it) {
+        const auto* message = Quotient::eventCast<const Quotient::RoomMessageEvent>(it->event());
+        if (message != nullptr) {
+          last_message = message;
+          break;
+        }
+      }
+    }
+    row.preview = MessagePreviewFor(last_message);
+    row.last_timestamp = last_message != nullptr ? last_message->originTimestamp() : QDateTime();
+    row.timestamp = FormatRoomTimestamp(row.last_timestamp);
+
+    const auto stats = room->unreadStats();
+    row.unread = static_cast<int>(
+        std::max<qsizetype>(0, std::max(stats.notableCount, stats.highlightCount)));
+    if (room->id() == previous) {
+      row.unread = 0;
+    }
+    rows.push_back(std::move(row));
+  }
+
+  std::sort(rows.begin(), rows.end(), [](const RoomRow& left, const RoomRow& right) {
+    if (left.last_timestamp.isValid() != right.last_timestamp.isValid()) {
+      return left.last_timestamp.isValid();
+    }
+    if (left.last_timestamp.isValid() && left.last_timestamp != right.last_timestamp) {
+      return left.last_timestamp > right.last_timestamp;
+    }
+    return QString::localeAwareCompare(left.name, right.name) < 0;
+  });
+
+  QListWidgetItem* target = nullptr;
+  QListWidgetItem* first_visible = nullptr;
+  bool any_visible = false;
   {
     const QSignalBlocker blocker(room_list_);
     room_list_->clear();
-    const auto rooms = connection_->allRooms();
-    for (Quotient::Room* room : rooms) {
-      if (room == nullptr) {
+    for (const auto& row : rows) {
+      auto* item = new QListWidgetItem(row.name);
+      item->setData(Qt::UserRole, row.room->id());
+      item->setData(kRoomPreviewRole, row.preview);
+      item->setData(kRoomTimestampRole, row.timestamp);
+      item->setData(kRoomUnreadRole, row.unread);
+      item->setData(kRoomInitialsRole, row.initials);
+      item->setData(kRoomColorRole, row.color);
+      item->setData(kRoomTopicRole, row.topic);
+      item->setToolTip(row.topic.trimmed().isEmpty() ? row.name : row.topic);
+      const bool matches = query.isEmpty() || row.name.contains(query, Qt::CaseInsensitive) ||
+                           row.preview.contains(query, Qt::CaseInsensitive) ||
+                           row.topic.contains(query, Qt::CaseInsensitive) ||
+                           row.room->id().contains(query, Qt::CaseInsensitive);
+      item->setHidden(!matches);
+      room_list_->addItem(item);
+      if (!matches) {
         continue;
       }
-      const QString display = room->displayName().isEmpty() ? room->id() : room->displayName();
-      auto* item = new QListWidgetItem(display);
-      item->setData(Qt::UserRole, room->id());
-      item->setToolTip(room->id());
-      room_list_->addItem(item);
-      if (room->id() == previous) {
-        restore_row = room_list_->count() - 1;
+      any_visible = true;
+      if (first_visible == nullptr) {
+        first_visible = item;
+      }
+      if (row.room->id() == previous) {
+        target = item;
       }
     }
-    if (restore_row >= 0) {
-      room_list_->setCurrentRow(static_cast<int>(restore_row));
-    } else if (room_list_->count() > 0) {
-      room_list_->setCurrentRow(0);
+    if (target == nullptr) {
+      target = first_visible;
     }
+    room_list_->setCurrentItem(target);
   }
 
-  if (room_list_->count() == 0) {
-    selected_room_id_.clear();
-    message_edit_->setEnabled(false);
-    send_button_->setEnabled(false);
-    for (const auto& room_connection : room_connections_) {
-      QObject::disconnect(room_connection);
+  if (room_empty_label_ != nullptr) {
+    room_empty_label_->setVisible(!any_visible);
+    if (!any_visible) {
+      room_empty_label_->setText(room_list_->count() == 0
+                                     ? QStringLiteral("No rooms yet")
+                                     : QStringLiteral("No rooms match your search"));
     }
-    room_connections_.clear();
-    RenderCurrentRoom();
+  }
+  OnRoomSelected();
+}
+
+void MatrixChatPage::FilterRooms() {
+  if (room_list_ == nullptr) {
     return;
+  }
+  const QString query = room_search_ != nullptr ? room_search_->text().trimmed() : QString();
+  QListWidgetItem* current = room_list_->currentItem();
+  QListWidgetItem* first_visible = nullptr;
+  bool any_visible = false;
+  for (int row = 0; row < room_list_->count(); ++row) {
+    QListWidgetItem* item = room_list_->item(row);
+    if (item == nullptr) {
+      continue;
+    }
+    const bool matches =
+        query.isEmpty() || item->text().contains(query, Qt::CaseInsensitive) ||
+        item->data(kRoomPreviewRole).toString().contains(query, Qt::CaseInsensitive) ||
+        item->data(kRoomTopicRole).toString().contains(query, Qt::CaseInsensitive) ||
+        item->data(Qt::UserRole).toString().contains(query, Qt::CaseInsensitive);
+    item->setHidden(!matches);
+    if (!matches) {
+      continue;
+    }
+    any_visible = true;
+    if (first_visible == nullptr) {
+      first_visible = item;
+    }
+  }
+  if (room_empty_label_ != nullptr) {
+    room_empty_label_->setVisible(!any_visible);
+    if (!any_visible) {
+      room_empty_label_->setText(room_list_->count() == 0
+                                     ? QStringLiteral("No rooms yet")
+                                     : QStringLiteral("No rooms match your search"));
+    }
+  }
+  if (current != nullptr && !current->isHidden()) {
+    return;
+  }
+  {
+    const QSignalBlocker blocker(room_list_);
+    room_list_->setCurrentItem(first_visible);
   }
   OnRoomSelected();
 }
@@ -523,8 +1329,17 @@ auto MatrixChatPage::CurrentRoom() const -> Quotient::Room* {
 void MatrixChatPage::OnRoomSelected() {
   QListWidgetItem* item = room_list_->currentItem();
   if (item == nullptr) {
+    selected_room_id_.clear();
+    for (const auto& room_connection : room_connections_) {
+      QObject::disconnect(room_connection);
+    }
+    room_connections_.clear();
+    message_edit_->setPlaceholderText(QStringLiteral("Select a chat to start messaging"));
+    UpdateComposerState();
+    RenderCurrentRoom();
     return;
   }
+
   const QString room_id = item->data(Qt::UserRole).toString();
   if (room_id != selected_room_id_) {
     selected_room_id_ = room_id;
@@ -545,53 +1360,208 @@ void MatrixChatPage::OnRoomSelected() {
           Qt::QueuedConnection));
     }
   }
-  message_edit_->setEnabled(true);
-  send_button_->setEnabled(true);
-  message_edit_->setPlaceholderText(QStringLiteral("Message %1").arg(item->text()));
+  Quotient::Room* room = CurrentRoom();
+  message_edit_->setPlaceholderText(
+      room != nullptr ? QStringLiteral("Message %1")
+                            .arg(room->displayName().isEmpty() ? room->id() : room->displayName())
+                      : QStringLiteral("Select a chat to start messaging"));
+  UpdateComposerState();
   RenderCurrentRoom();
+}
+
+void MatrixChatPage::UpdateRoomHeader() {
+  if (room_title_label_ == nullptr || room_meta_label_ == nullptr) {
+    return;
+  }
+  Quotient::Room* room = CurrentRoom();
+  if (room == nullptr) {
+    room_title_label_->setText(QStringLiteral("Select a chat"));
+    room_meta_label_->clear();
+    return;
+  }
+  room_title_label_->setText(room->displayName().isEmpty() ? room->id() : room->displayName());
+  QString meta;
+  if (room->isDirectChat()) {
+    meta = QStringLiteral("Direct message");
+  } else {
+    const int member_count = static_cast<int>(room->joinedMembers().size());
+    meta = QStringLiteral("%1 member%2")
+               .arg(member_count)
+               .arg(member_count == 1 ? QString() : QStringLiteral("s"));
+  }
+  const QString topic = room->topic().trimmed();
+  if (!topic.isEmpty()) {
+    if (!meta.isEmpty()) {
+      meta += QStringLiteral(" · ");
+    }
+    meta += topic;
+  }
+  room_meta_label_->setText(meta);
+}
+
+void MatrixChatPage::UpdateAccountLabel() {
+  if (account_label_ == nullptr) {
+    return;
+  }
+  account_label_->setText(
+      connection_ != nullptr && connection_->isLoggedIn() ? connection_->userId() : QString());
+}
+
+void MatrixChatPage::UpdateComposerState() {
+  if (message_edit_ == nullptr || send_button_ == nullptr) {
+    return;
+  }
+  const bool has_room = CurrentRoom() != nullptr;
+  message_edit_->setEnabled(has_room);
+  if (!has_room) {
+    message_edit_->setPlaceholderText(QStringLiteral("Select a chat to start messaging"));
+  }
+  const bool has_text = !message_edit_->toPlainText().trimmed().isEmpty();
+  send_button_->setEnabled(has_room && has_text);
+}
+
+void MatrixChatPage::ClearMessageList() {
+  if (message_layout_ == nullptr) {
+    return;
+  }
+  while (QLayoutItem* item = message_layout_->takeAt(0)) {
+    if (QWidget* widget = item->widget()) {
+      widget->deleteLater();
+    }
+    delete item;
+  }
+}
+
+void MatrixChatPage::RenderConversationPlaceholder(const QString& message) {
+  if (message_layout_ == nullptr || message_container_ == nullptr) {
+    return;
+  }
+  ClearMessageList();
+  auto* label = new QLabel(message, message_container_);
+  label->setAlignment(Qt::AlignCenter);
+  label->setWordWrap(true);
+  label->setStyleSheet(
+      QStringLiteral("background: transparent; color: %1;")
+          .arg(CssColor(SecondaryColor(AppTheme().palette.color(QPalette::WindowText)))));
+  message_layout_->addStretch(1);
+  message_layout_->addWidget(label);
+  message_layout_->addStretch(1);
+}
+
+void MatrixChatPage::ScrollToLatestMessage() {
+  if (message_scroll_ == nullptr) {
+    return;
+  }
+  const auto scroll_to_end = [this]() {
+    if (message_scroll_ != nullptr) {
+      auto* bar = message_scroll_->verticalScrollBar();
+      bar->setValue(bar->maximum());
+    }
+  };
+  QTimer::singleShot(0, this, scroll_to_end);
+  // Layout (especially the multiline composer and wrapping bubbles) can settle a frame later.
+  QTimer::singleShot(100, this, scroll_to_end);
 }
 
 void MatrixChatPage::RenderCurrentRoom() {
   Quotient::Room* room = CurrentRoom();
-  transcript_->clear();
+  UpdateRoomHeader();
   if (room == nullptr) {
+    RenderConversationPlaceholder(QStringLiteral("Select a chat on the left to start chatting."));
     return;
   }
 
-  const auto append_event = [this, room](const Quotient::RoomEvent* event) {
-    const auto* message = Quotient::eventCast<const Quotient::RoomMessageEvent>(event);
+  ClearMessageList();
+  const QColor text = AppTheme().palette.color(QPalette::WindowText);
+  const QString own_user_id = connection_ != nullptr ? connection_->userId() : QString();
+
+  bool have_previous = false;
+  QString previous_sender;
+  QDateTime previous_timestamp;
+  QDate previous_date;
+  bool added_any = false;
+
+  const auto append_message = [&](const Quotient::RoomMessageEvent* message, bool pending,
+                                  bool failed) {
     if (message == nullptr) {
       return;
     }
-    QString author = room->member(message->senderId()).displayName();
+    const QString sender_id = message->senderId();
+    QString author = room->member(sender_id).displayName();
     if (author.isEmpty()) {
-      author = message->senderId();
+      author = sender_id;
     }
-    QString body = message->plainBody().toHtmlEscaped();
-    body.replace(QLatin1Char('\n'), QStringLiteral("<br>"));
-    transcript_->moveCursor(QTextCursor::End);
-    transcript_->insertHtml(
-        QStringLiteral("<div><b>%1</b>: %2</div>").arg(author.toHtmlEscaped(), body));
-    transcript_->moveCursor(QTextCursor::End);
+    const bool own = !own_user_id.isEmpty() && sender_id == own_user_id;
+    const QDateTime timestamp = message->originTimestamp();
+    QDate date = timestamp.toLocalTime().date();
+    if (!date.isValid()) {
+      date = previous_date.isValid() ? previous_date : QDate::currentDate();
+    }
+
+    if (!previous_date.isValid() || date != previous_date) {
+      message_layout_->addWidget(CreateDateSeparator(date, text, message_container_));
+      previous_date = date;
+      have_previous = false;
+      previous_sender.clear();
+      previous_timestamp = {};
+    }
+
+    const bool same_group =
+        have_previous && sender_id == previous_sender && previous_timestamp.isValid() &&
+        timestamp.isValid() && previous_timestamp.toLocalTime().date() == date &&
+        previous_timestamp.secsTo(timestamp) >= 0 && previous_timestamp.secsTo(timestamp) <= 300;
+
+    MessagePresentation presentation;
+    presentation.author = author;
+    presentation.body = MessageBodyFor(message);
+    presentation.initials = InitialsFor(author);
+    presentation.avatar_color = AvatarColor(sender_id);
+    presentation.own = own;
+    presentation.show_header = !same_group;
+    presentation.pending = pending;
+    presentation.failed = failed;
+    QString meta = FormatMessageTimestamp(timestamp);
+    if (pending) {
+      if (!meta.isEmpty()) {
+        meta += QStringLiteral(" · ");
+      }
+      meta += failed ? QStringLiteral("Failed") : QStringLiteral("Sending…");
+    }
+    presentation.meta = meta;
+    message_layout_->addWidget(CreateMessageWidget(presentation, text, message_container_));
+    added_any = true;
+    previous_sender = sender_id;
+    previous_timestamp = timestamp;
+    have_previous = true;
   };
 
   for (const auto& item : room->messageEvents()) {
-    append_event(item.event());
+    append_message(Quotient::eventCast<const Quotient::RoomMessageEvent>(item.event()), false,
+                   false);
   }
   for (const auto& item : room->pendingEvents()) {
-    append_event(item.event());
+    const bool failed = item.deliveryStatus() == Quotient::EventStatus::SendingFailed;
+    append_message(Quotient::eventCast<const Quotient::RoomMessageEvent>(item.event()), true,
+                   failed);
   }
-  transcript_->verticalScrollBar()->setValue(transcript_->verticalScrollBar()->maximum());
+
+  if (!added_any) {
+    RenderConversationPlaceholder(QStringLiteral("No messages yet. Say hello."));
+    return;
+  }
+  message_layout_->addStretch(1);
+  ScrollToLatestMessage();
 }
 
 void MatrixChatPage::SendMessage() {
   Quotient::Room* room = CurrentRoom();
-  const QString text = message_edit_->text().trimmed();
+  const QString text = message_edit_->toPlainText().trimmed();
   if (room == nullptr || text.isEmpty()) {
     return;
   }
   room->postText(text);
   message_edit_->clear();
+  UpdateComposerState();
   message_edit_->setFocus();
 }
 
