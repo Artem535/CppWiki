@@ -525,11 +525,23 @@ textarea {
   font-size: 15px;
 }
 
+.calendar-page {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 16px;
+}
+
 .calendar-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
   gap: 18px;
   align-items: start;
+}
+
+.calendar-page .calendar-layout {
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
 }
 
 .calendar-grid-wrap {
@@ -561,9 +573,31 @@ textarea {
   text-transform: uppercase;
 }
 
+.calendar-page .calendar-grid-wrap {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .calendar-schedule {
   height: 620px;
   min-height: 420px;
+}
+
+.calendar-page .calendar-schedule {
+  flex: 1;
+  height: auto;
+}
+
+.calendar-page .calendar-side {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.calendar-page .occurrence-list {
+  flex: 1;
+  max-height: none;
 }
 
 .calendar-schedule .sx-react-calendar-wrapper {
