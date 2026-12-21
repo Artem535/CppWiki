@@ -24,7 +24,9 @@ service:
 * work event participants can reference a client, a colleague, or a group; a group is a named set
   of colleagues;
 * calendar and contact documents are normal workspace documents (not a private plugin database),
-  so backup, trash, sync and search see the same data as the rest of CppWiki.
+  so backup, trash, sync and search see the same data as the rest of CppWiki. The four calendar
+  domain kinds are hidden from the general Documents tree so imported events/contacts do not flood
+  the page list; the Calendar rail mode is their navigation surface.
 
 This local slice itself does not include external calendar sync (CalDAV/Google/Yandex); the
 Mail plugin provides one-way EWS import (#302). It also does not include mail or invitations,
