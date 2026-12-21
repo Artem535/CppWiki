@@ -342,3 +342,9 @@
 .media-status.error {
   color: #ffb4b8;
 }
+
+.icon-btn:disabled,
+.format-bar button:disabled {
+  opacity: .45;
+  cursor: default;
+}

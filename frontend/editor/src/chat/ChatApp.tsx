@@ -19,6 +19,7 @@ import {
   collectReactions,
   colorFor,
   errorMessage,
+  formatDuration,
   initialsFor,
   localPart,
   readDirectRoomIds,
@@ -28,6 +29,9 @@ import {
   timeFor,
 } from "./chatModel";
 import { MessageMedia, Reactions } from "./messageParts";
+import { sendMatrixAttachment } from "./attachmentSend";
+
+const RECORDING_WAVEFORM = [6, 13, 19, 10, 16, 8, 21, 12, 18, 7, 15, 11, 20, 9, 14, 6];
 
 function SearchIcon() {
   return (
@@ -143,10 +147,20 @@ export default function ChatApp() {
   const [threadDraft, setThreadDraft] = useState("");
   const [threadSending, setThreadSending] = useState(false);
   const [alsoSend, setAlsoSend] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
 
   const clientRef = useRef<MatrixClient | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const threadBodyRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<number | null>(null);
+  const recordingSecondsRef = useRef(0);
+  const recordingSendRef = useRef(false);
 
   useEffect(() => {
     let disposed = false;
@@ -420,6 +434,31 @@ export default function ChatApp() {
   }, [openThreadId, threadReplies.length]);
 
   useEffect(() => {
+    return () => {
+      recordingSendRef.current = false;
+      if (recordingTimerRef.current !== null) {
+        window.clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      const recorder = mediaRecorderRef.current;
+      if (recorder && recorder.state !== "inactive") {
+        recorder.stop();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!mediaRecorderRef.current) {
+      return;
+    }
+    recordingSendRef.current = false;
+    if (mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    }
+  }, [activeRoomId]);
+
+  useEffect(() => {
     if (!toast) {
       return;
     }
@@ -471,6 +510,122 @@ export default function ChatApp() {
       notify(`Could not send thread reply: ${errorMessage(sendError)}`);
     } finally {
       setThreadSending(false);
+    }
+  };
+
+  const uploadFile = async (file: File) => {
+    const client = clientRef.current;
+    if (!client || !activeRoom) {
+      notify("Chat is not ready; the file was not uploaded.");
+      return;
+    }
+    setUploading(true);
+    try {
+      await sendMatrixAttachment(client, activeRoom, file, { filename: file.name });
+    } catch (uploadError: unknown) {
+      notify(`Could not upload ${file.name}: ${errorMessage(uploadError)}`);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const uploadVoice = async (blob: Blob, durationMs: number, extension: string) => {
+    const client = clientRef.current;
+    if (!client || !activeRoom) {
+      notify("Chat is not ready; the voice clip was not sent.");
+      return;
+    }
+    setUploading(true);
+    try {
+      await sendMatrixAttachment(client, activeRoom, blob, {
+        kind: "audio",
+        filename: `voice-message-${Date.now()}.${extension}`,
+        mimetype: blob.type || "audio/webm",
+        body: "Voice message",
+        durationMs,
+      });
+    } catch (uploadError: unknown) {
+      notify(`Could not send the voice clip: ${errorMessage(uploadError)}`);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const clearRecordingTimer = () => {
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+  };
+
+  const startRecording = async () => {
+    const client = clientRef.current;
+    if (!client || !activeRoom || recording) {
+      return;
+    }
+    if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      notify("Microphone capture is not available in this build.");
+      return;
+    }
+
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (clientRef.current === null) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      recordingChunksRef.current = chunks;
+      recordingSendRef.current = false;
+      recordingSecondsRef.current = 0;
+      setRecordingSeconds(0);
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          chunks.push(event.data);
+        }
+      };
+      recorder.onstop = () => {
+        clearRecordingTimer();
+        stream?.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        setRecording(false);
+
+        if (!recordingSendRef.current || chunks.length === 0) {
+          return;
+        }
+        const mime = recorder.mimeType || "audio/webm";
+        const extension = mime.includes("ogg") ? "ogg" : mime.includes("mp4") ? "m4a" : "webm";
+        const durationMs = Math.max(1000, recordingSecondsRef.current * 1000);
+        void uploadVoice(new Blob(chunks, { type: mime }), durationMs, extension);
+      };
+
+      recorder.start();
+      setRecording(true);
+      clearRecordingTimer();
+      recordingTimerRef.current = window.setInterval(() => {
+        recordingSecondsRef.current += 1;
+        setRecordingSeconds(recordingSecondsRef.current);
+      }, 1000);
+    } catch (recordError: unknown) {
+      stream?.getTracks().forEach((track) => track.stop());
+      notify(`Could not start voice recording: ${errorMessage(recordError)}`);
+    }
+  };
+
+  const finishRecording = (send: boolean) => {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder) {
+      return;
+    }
+    recordingSendRef.current = send;
+    if (recorder.state !== "inactive") {
+      recorder.stop();
     }
   };
 
@@ -769,51 +924,99 @@ export default function ChatApp() {
                     <button type="button" title="Italic"><em>I</em></button>
                     <button type="button" title="Strikethrough"><span style={{ textDecoration: "line-through" }}>S</span></button>
                     <span className="sep" />
-                    <button type="button" title="Attach" onClick={() => notify("Attachments — next slice")}>
+                    <button
+                      type="button"
+                      title="Attach a file"
+                      disabled={uploading || recording}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
                       <PlusIcon />
                     </button>
                   </div>
                   <div className="composer">
-                    <textarea
-                      value={draft}
-                      onChange={(event) => setDraft(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" && !event.shiftKey) {
-                          event.preventDefault();
-                          void sendDraft();
-                        }
-                      }}
-                      rows={2}
-                      placeholder={`Message ${activeIsDirect ? "" : "#"}${activeRoom.name || activeRoom.roomId}`}
-                      aria-label="Message"
-                    />
-                    <div className="composer-bottom">
-                      <button className="icon-btn" type="button" title="Attach a file" onClick={() => notify("Attachments — next slice")}>
-                        <PlusIcon />
-                      </button>
-                      <button className="icon-btn" type="button" title="Emoji" onClick={() => notify("Emoji picker — next slice")}>
-                        <EmojiIcon />
-                      </button>
-                      <button className="icon-btn" type="button" title="Mention" onClick={() => notify("Mentions — next slice")}>
-                        @
-                      </button>
-                      <button className="icon-btn" type="button" title="Record a voice clip" onClick={() => notify("Voice clips — next slice")}>
-                        <MicIcon />
-                      </button>
-                      <span className="spacer" />
-                      <button
-                        className="send"
-                        type="button"
-                        disabled={sending || draft.trim().length === 0}
-                        onClick={() => void sendDraft()}
-                      >
-                        <SendIcon />
-                        Send
-                      </button>
-                    </div>
+                    {recording ? (
+                      <div className="recording">
+                        <span className="rec-dot" />
+                        <span className="rec-label">{formatDuration(recordingSeconds * 1000)}</span>
+                        <span className="waveform" aria-hidden="true">
+                          {RECORDING_WAVEFORM.map((height, index) => (
+                            <span key={index} style={{ height }} />
+                          ))}
+                        </span>
+                        <span className="spacer" />
+                        <button
+                          className="rec-action"
+                          type="button"
+                          onClick={() => finishRecording(false)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          className="rec-action stop"
+                          type="button"
+                          onClick={() => finishRecording(true)}
+                        >
+                          Send
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <textarea
+                          value={draft}
+                          onChange={(event) => setDraft(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" && !event.shiftKey) {
+                              event.preventDefault();
+                              void sendDraft();
+                            }
+                          }}
+                          rows={2}
+                          placeholder={`Message ${activeIsDirect ? "" : "#"}${activeRoom.name || activeRoom.roomId}`}
+                          aria-label="Message"
+                        />
+                        <div className="composer-bottom">
+                          <button
+                            className="icon-btn"
+                            type="button"
+                            title="Attach a file"
+                            disabled={uploading || recording}
+                            onClick={() => fileInputRef.current?.click()}
+                          >
+                            <PlusIcon />
+                          </button>
+                          <button className="icon-btn" type="button" title="Emoji" onClick={() => notify("Emoji picker — next slice")}>
+                            <EmojiIcon />
+                          </button>
+                          <button className="icon-btn" type="button" title="Mention" onClick={() => notify("Mentions — next slice")}>
+                            @
+                          </button>
+                          <button
+                            className="icon-btn"
+                            type="button"
+                            title="Record a voice clip"
+                            disabled={uploading || recording}
+                            onClick={() => void startRecording()}
+                          >
+                            <MicIcon />
+                          </button>
+                          <span className="spacer" />
+                          <button
+                            className="send"
+                            type="button"
+                            disabled={sending || uploading || draft.trim().length === 0}
+                            onClick={() => void sendDraft()}
+                          >
+                            <SendIcon />
+                            Send
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                   <div className="composer-hint">
-                    <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line
+                    {uploading
+                      ? "Uploading attachment…"
+                      : <><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</>}
                   </div>
                 </div>
               ) : null}
@@ -932,6 +1135,18 @@ export default function ChatApp() {
           </div>
         </main>
       </div>
+      <input
+        ref={fileInputRef}
+        type="file"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) {
+            void uploadFile(file);
+          }
+        }}
+      />
       <div className={`toast${toast ? " show" : ""}`} role="status">
         {toast}
       </div>

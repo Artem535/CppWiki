@@ -7,6 +7,7 @@
 #include <QVBoxLayout>
 #include <QWebChannel>
 #include <QWebEnginePage>
+#include <QWebEnginePermission>
 #include <QWebEngineScript>
 #include <QWebEngineScriptCollection>
 #include <QWebEngineView>
@@ -34,6 +35,18 @@ MatrixWebChatPage::MatrixWebChatPage(QWidget* parent) : QWidget(parent) {
   channel_->registerObject(ToQString(constants::kMatrixChatBridgeObjectName), bridge_);
   view_->page()->setWebChannel(channel_);
   InstallWebChannelScript();
+
+  // The chat's voice-clip recorder needs microphone capture. Only audio capture is granted;
+  // every other permission request (video, geolocation, notifications, clipboard, ...) is denied.
+  connect(view_->page(), &QWebEnginePage::permissionRequested, this,
+          [](QWebEnginePermission permission) {
+            if (permission.permissionType() ==
+                QWebEnginePermission::PermissionType::MediaAudioCapture) {
+              permission.grant();
+            } else {
+              permission.deny();
+            }
+          });
 }
 
 MatrixWebChatPage::~MatrixWebChatPage() = default;
