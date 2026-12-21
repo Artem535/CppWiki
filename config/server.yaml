@@ -48,6 +48,14 @@ matrix:
    # expire the token and make the desktop request a fresh one through the same broker.
    token_expires_in_seconds: 0
 
+# Huddles use a dedicated token-backend instance for CppWiki. The service-account bearer is
+# server-side only; desktop clients receive only the resulting invitation URL.
+calls:
+   enabled: false
+   token_backend_url: http://127.0.0.1:8091
+   account_bearer: ""
+   huddle_duration_minutes: 60
+
 # telemetry:
 #   enabled: false
 #   service_name: cppwiki-server

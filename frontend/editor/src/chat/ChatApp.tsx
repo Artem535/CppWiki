@@ -13,6 +13,7 @@ import {
   connectChatBridge,
   type ChatBridgeClient,
   type ChatSession,
+  type HuddleInfo,
 } from "./chatBridge";
 import {
   collectMessages,
@@ -32,6 +33,20 @@ import { MessageMedia, Reactions } from "./messageParts";
 import { sendMatrixAttachment } from "./attachmentSend";
 
 const RECORDING_WAVEFORM = [6, 13, 19, 10, 16, 8, 21, 12, 18, 7, 15, 11, 20, 9, 14, 6];
+const HUDDLE_MESSAGE_PREFIX = "Huddle: ";
+
+function huddleUrlFromBody(body: string): string | null {
+  if (!body.startsWith(HUDDLE_MESSAGE_PREFIX)) {
+    return null;
+  }
+  const url = body.slice(HUDDLE_MESSAGE_PREFIX.length).trim();
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.host ? url : null;
+  } catch {
+    return null;
+  }
+}
 
 function SearchIcon() {
   return (
@@ -150,8 +165,14 @@ export default function ChatApp() {
   const [uploading, setUploading] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [huddleBusy, setHuddleBusy] = useState(false);
+  const [huddle, setHuddle] = useState<(HuddleInfo & { roomId: string }) | null>(null);
 
   const clientRef = useRef<MatrixClient | null>(null);
+  const bridgeRef = useRef<ChatBridgeClient | null>(null);
+  const huddleWaitersRef = useRef<
+    Array<{ resolve: (huddle: HuddleInfo) => void; reject: (error: Error) => void }>
+  >([]);
   const messagesRef = useRef<HTMLDivElement | null>(null);
   const threadBodyRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -173,6 +194,7 @@ export default function ChatApp() {
           return;
         }
         bridge = connected;
+        bridgeRef.current = connected;
         cleanups = [
           connected.onSessionReady((ready) => {
             if (disposed) {
@@ -199,6 +221,21 @@ export default function ChatApp() {
             setRooms([]);
             setDirectRoomIds(new Set());
             setActiveRoomId("");
+            setHuddle(null);
+          }),
+          connected.onHuddleReady((ready) => {
+            const waiter = huddleWaitersRef.current.shift();
+            if (waiter) {
+              waiter.resolve(ready);
+            }
+          }),
+          connected.onHuddleFailed((message) => {
+            const waiter = huddleWaitersRef.current.shift();
+            if (waiter) {
+              waiter.reject(new Error(message));
+            } else {
+              setToast(message);
+            }
           }),
         ];
         bridge.requestSession();
@@ -212,6 +249,7 @@ export default function ChatApp() {
 
     return () => {
       disposed = true;
+      bridgeRef.current = null;
       for (const cleanup of cleanups) {
         cleanup();
       }
@@ -476,6 +514,41 @@ export default function ChatApp() {
 
   const notify = (message: string) => setToast(message);
 
+  const startHuddle = async () => {
+    const bridge = bridgeRef.current;
+    const client = clientRef.current;
+    if (!activeRoomId || !activeRoom) {
+      notify("Open a room to start a Huddle.");
+      return;
+    }
+    if (!bridge || !client) {
+      notify("Chat is not ready; the Huddle was not started.");
+      return;
+    }
+    if (huddleBusy) {
+      return;
+    }
+
+    setHuddleBusy(true);
+    try {
+      const ready = await new Promise<HuddleInfo>((resolve, reject) => {
+        huddleWaitersRef.current.push({ resolve, reject });
+        bridge.requestHuddle();
+      });
+      try {
+        await client.sendTextMessage(activeRoom.roomId, `Huddle: ${ready.invitationUrl}`);
+      } catch (sendError: unknown) {
+        notify(`Huddle started, but the invitation message failed: ${errorMessage(sendError)}`);
+      }
+      setHuddle({ ...ready, roomId: activeRoom.roomId });
+      bridge.openHuddle(ready.invitationUrl);
+    } catch (huddleError: unknown) {
+      notify(`Could not start Huddle: ${errorMessage(huddleError)}`);
+    } finally {
+      setHuddleBusy(false);
+    }
+  };
+
   const sendDraft = async () => {
     const client = clientRef.current;
     const text = draft.trim();
@@ -705,7 +778,7 @@ export default function ChatApp() {
                 <ThreadsIcon />
                 <span className="nav-label">Threads</span>
               </button>
-              <button className="nav-row" type="button" onClick={() => notify("Huddles will use CppWiki's LiveKit meeting service — next slice")}>
+              <button className="nav-row" type="button" onClick={() => void startHuddle()}>
                 <HuddlesIcon />
                 <span className="nav-label">Huddles</span>
               </button>
@@ -790,13 +863,14 @@ export default function ChatApp() {
             </div>
             <div className="head-actions">
               <button
-                className="huddle-btn"
+                className={`huddle-btn${huddle?.roomId === activeRoomId ? " in-huddle" : ""}`}
                 type="button"
-                title="Start a huddle"
-                onClick={() => notify("Huddles will use CppWiki's LiveKit meeting service — next slice")}
+                title={huddleBusy ? "Starting a Huddle…" : "Start a Huddle"}
+                disabled={huddleBusy || !activeRoom}
+                onClick={() => void startHuddle()}
               >
                 <HuddleIcon />
-                <span>Huddle</span>
+                <span>{huddleBusy ? "Starting…" : "Huddle"}</span>
               </button>
               <div className="member-stack">
                 {activeMembers.slice(0, 3).map((member) => {
@@ -816,6 +890,26 @@ export default function ChatApp() {
               <span className="member-count">{activeRoom ? activeRoom.getJoinedMemberCount() : 0}</span>
             </div>
           </header>
+
+          {huddle?.roomId === activeRoomId ? (
+            <div className="huddle-banner">
+              <span className="live" />
+              <div className="banner-copy">
+                <strong>Huddle is live</strong>
+                <span> · invitation posted in this room</span>
+              </div>
+              <button
+                className="join-btn"
+                type="button"
+                onClick={() => bridgeRef.current?.openHuddle(huddle.invitationUrl)}
+              >
+                Join
+              </button>
+              <button className="join-btn leave" type="button" onClick={() => setHuddle(null)}>
+                Hide
+              </button>
+            </div>
+          ) : null}
 
           <div className="channel-body">
             <section className="message-area">
@@ -859,6 +953,18 @@ export default function ChatApp() {
                               ) : null}
                               {message.attachment ? (
                                 <MessageMedia media={message.attachment} client={clientRef.current} />
+                              ) : huddleUrlFromBody(message.body) ? (
+                                <div className="msg-text">
+                                  <button
+                                    className="huddle-link"
+                                    type="button"
+                                    onClick={() =>
+                                      bridgeRef.current?.openHuddle(huddleUrlFromBody(message.body) ?? "")
+                                    }
+                                  >
+                                    Join Huddle
+                                  </button>
+                                </div>
                               ) : (
                                 <div className="msg-text">{message.body}</div>
                               )}

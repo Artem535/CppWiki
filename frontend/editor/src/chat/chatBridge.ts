@@ -11,11 +11,22 @@ export type ChatSession = {
   sessionId: string;
 };
 
+export type HuddleInfo = {
+  invitationUrl: string;
+  meetingRef: string;
+  scheduledStart: string;
+  scheduledEnd: string;
+};
+
 export type ChatBridgeClient = {
   requestSession(): void;
   onSessionReady(callback: (session: ChatSession) => void): () => void;
   onSessionFailed(callback: (message: string) => void): () => void;
   onSessionCleared(callback: () => void): () => void;
+  requestHuddle(): void;
+  openHuddle(invitationUrl: string): void;
+  onHuddleReady(callback: (huddle: HuddleInfo) => void): () => void;
+  onHuddleFailed(callback: (message: string) => void): () => void;
 };
 
 type QtSignal<Args extends unknown[]> = {
@@ -25,9 +36,13 @@ type QtSignal<Args extends unknown[]> = {
 
 type QtChatBridge = {
   requestSession(): void;
+  requestHuddle(): void;
+  openHuddle(invitationUrl: string): void;
   sessionReady: QtSignal<[string, string, string, string, string, string]>;
   sessionFailed: QtSignal<[string]>;
   sessionCleared: QtSignal<[]>;
+  huddleReady: QtSignal<[string, string, string, string]>;
+  huddleFailed: QtSignal<[string]>;
 };
 
 type QtWindow = Window & {
@@ -78,6 +93,24 @@ export function connectChatBridge(): Promise<ChatBridgeClient> {
         onSessionCleared: (callback) => {
           bridge.sessionCleared.connect(callback);
           return () => bridge.sessionCleared.disconnect(callback);
+        },
+        requestHuddle: () => bridge.requestHuddle(),
+        openHuddle: (invitationUrl) => bridge.openHuddle(invitationUrl),
+        onHuddleReady: (callback) => {
+          const listener = (
+            invitationUrl: string,
+            meetingRef: string,
+            scheduledStart: string,
+            scheduledEnd: string,
+          ) => {
+            callback({ invitationUrl, meetingRef, scheduledStart, scheduledEnd });
+          };
+          bridge.huddleReady.connect(listener);
+          return () => bridge.huddleReady.disconnect(listener);
+        },
+        onHuddleFailed: (callback) => {
+          bridge.huddleFailed.connect(callback);
+          return () => bridge.huddleFailed.disconnect(callback);
         },
       });
     });

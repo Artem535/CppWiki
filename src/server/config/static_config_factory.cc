@@ -91,6 +91,13 @@ struct MatrixConfigComponentConfig final {
   rfl::Rename<"token_expires_in_seconds", std::uint32_t> token_expires_in_seconds{0};
 };
 
+struct CallsConfigComponentConfig final {
+  bool enabled{false};
+  rfl::Rename<"token_backend_url", std::string> token_backend_url;
+  rfl::Rename<"account_bearer", std::string> account_bearer;
+  rfl::Rename<"huddle_duration_minutes", std::uint32_t> huddle_duration_minutes{60};
+};
+
 struct HttpClientMiddlewarePipelineConfig final {
   struct Middlewares final {
   } middlewares{};
@@ -131,9 +138,11 @@ struct ComponentsConfig final {
   rfl::Rename<"handler-ai-chat", ProtectedHandlerConfig> handler_ai_chat;
   rfl::Rename<"handler-matrix-token", ProtectedHandlerConfig> handler_matrix_token;
   rfl::Rename<"handler-matrix-token-revoke", ProtectedHandlerConfig> handler_matrix_token_revoke;
+  rfl::Rename<"handler-huddle", ProtectedHandlerConfig> handler_huddle;
   rfl::Rename<"sync-config", SyncBootstrapComponentConfig> sync_config{};
   rfl::Rename<"ai-config", AiConfigComponentConfig> ai_config{};
   rfl::Rename<"matrix-config", MatrixConfigComponentConfig> matrix_config{};
+  rfl::Rename<"calls-config", CallsConfigComponentConfig> calls_config{};
 };
 
 struct MainTaskProcessorConfig final {
@@ -247,10 +256,19 @@ auto MakeMatrixConfig(const ServerMatrixConfig& matrix_config) -> MatrixConfigCo
   };
 }
 
+auto MakeCallsConfig(const ServerCallsConfig& calls_config) -> CallsConfigComponentConfig {
+  return CallsConfigComponentConfig{
+      .enabled = calls_config.enabled,
+      .token_backend_url = calls_config.token_backend_url.value_or(""),
+      .account_bearer = calls_config.account_bearer.value_or(""),
+      .huddle_duration_minutes = calls_config.huddle_duration_minutes.value_or(60),
+  };
+}
+
 auto MakeStaticConfig(const std::string& host, std::uint16_t port, const std::string& log_level,
                       const ServerAuthConfig& auth_config, const ServerSyncConfig& sync_config,
                       const ServerAiConfig& ai_config, const ServerMatrixConfig& matrix_config,
-                      bool swagger_enabled) -> StaticConfig {
+                      const ServerCallsConfig& calls_config, bool swagger_enabled) -> StaticConfig {
   ComponentsConfig components{
       .logging = MakeLoggingConfig(log_level),
       .server = MakeServerConfig(host, port),
@@ -275,9 +293,11 @@ auto MakeStaticConfig(const std::string& host, std::uint16_t port, const std::st
           MakeProtectedHandler("/api/v1/chat/matrix-token", "POST", auth_config),
       .handler_matrix_token_revoke =
           MakeProtectedHandler("/api/v1/chat/matrix-token/revoke", "POST", auth_config),
+      .handler_huddle = MakeProtectedHandler("/api/v1/chat/huddle", "POST", auth_config),
       .sync_config = MakeSyncBootstrapConfig(sync_config),
       .ai_config = MakeAiConfig(ai_config),
       .matrix_config = MakeMatrixConfig(matrix_config),
+      .calls_config = MakeCallsConfig(calls_config),
   };
 
   return StaticConfig{
@@ -293,9 +313,11 @@ auto MakeStaticConfig(const std::string& host, std::uint16_t port, const std::st
 auto MakeStaticConfigYaml(const std::string& host, std::uint16_t port, const std::string& log_level,
                           const ServerAuthConfig& auth_config, const ServerSyncConfig& sync_config,
                           const ServerAiConfig& ai_config, const ServerMatrixConfig& matrix_config,
-                          bool swagger_enabled) -> std::string {
+                          const ServerCallsConfig& calls_config, bool swagger_enabled)
+    -> std::string {
   return rfl::yaml::write(MakeStaticConfig(host, port, log_level, auth_config, sync_config,
-                                           ai_config, matrix_config, swagger_enabled)) +
+                                           ai_config, matrix_config, calls_config,
+                                           swagger_enabled)) +
          "\n";
 }
 

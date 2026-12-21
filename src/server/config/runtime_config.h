@@ -36,6 +36,10 @@ struct RuntimeConfig final {
   std::optional<std::string> matrix_homeserver_url;
   std::optional<std::string> matrix_server_name;
   std::optional<std::uint32_t> matrix_token_expires_in_seconds;
+  bool calls_enabled{false};
+  std::optional<std::string> calls_token_backend_url;
+  std::optional<std::string> calls_account_bearer;
+  std::optional<std::uint32_t> calls_huddle_duration_minutes;
   bool swagger{false};
 
   [[nodiscard]] static auto FromDefaults() -> RuntimeConfig;

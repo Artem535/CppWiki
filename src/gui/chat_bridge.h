@@ -8,6 +8,7 @@ class QTimer;
 
 namespace cppwiki::backend {
 class BackendClient;
+struct HuddleResult;
 struct MatrixTokenResult;
 }  // namespace cppwiki::backend
 
@@ -32,12 +33,17 @@ class ChatBridge final : public QObject {
 
   // QWebChannel surface used by frontend/editor/src/chat.
   Q_INVOKABLE void requestSession();
+  Q_INVOKABLE void requestHuddle();
+  Q_INVOKABLE void openHuddle(QString invitation_url);
 
  signals:
   void sessionReady(QString homeserver, QString user_id, QString device_id, QString access_token,
                     QString expires_at, QString session_id);
   void sessionFailed(QString message);
   void sessionCleared();
+  void huddleReady(QString invitation_url, QString meeting_ref, QString scheduled_start,
+                   QString scheduled_end);
+  void huddleFailed(QString message);
 
  private:
   [[nodiscard]] auto DeviceId() const -> QString;
@@ -56,6 +62,7 @@ class ChatBridge final : public QObject {
   QString expires_at_;
   QString session_id_;
   bool request_in_flight_ = false;
+  bool huddle_in_flight_ = false;
   bool has_session_ = false;
 };
 

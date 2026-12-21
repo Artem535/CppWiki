@@ -53,6 +53,13 @@ struct MatrixConfigFile final {
   std::optional<std::uint32_t> token_expires_in_seconds;
 };
 
+struct CallsConfigFile final {
+  std::optional<bool> enabled;
+  std::optional<std::string> token_backend_url;
+  std::optional<std::string> account_bearer;
+  std::optional<std::uint32_t> huddle_duration_minutes;
+};
+
 struct RuntimeConfigFile final {
   std::optional<std::string> bind_host;
   std::optional<std::uint16_t> port;
@@ -61,6 +68,7 @@ struct RuntimeConfigFile final {
   std::optional<SyncConfigFile> sync;
   std::optional<AiConfigFile> ai;
   std::optional<MatrixConfigFile> matrix;
+  std::optional<CallsConfigFile> calls;
 };
 
 auto Normalize(std::string_view value) -> std::string {
@@ -215,6 +223,20 @@ void ApplyEnvironmentOverrides(RuntimeConfig& cfg) {
     cfg.matrix_token_expires_in_seconds =
         static_cast<std::uint32_t>(std::strtoul(value->c_str(), nullptr, 10));
   }
+
+  if (auto value = ReadBoolEnv("CPPWIKI_CALLS_ENABLED")) {
+    cfg.calls_enabled = *value;
+  }
+  if (auto value = ReadEnv("CPPWIKI_CALLS_TOKEN_BACKEND_URL")) {
+    cfg.calls_token_backend_url = std::move(value);
+  }
+  if (auto value = ReadEnv("CPPWIKI_CALLS_ACCOUNT_BEARER")) {
+    cfg.calls_account_bearer = std::move(value);
+  }
+  if (auto value = ReadEnv("CPPWIKI_CALLS_HUDDLE_DURATION_MINUTES")) {
+    cfg.calls_huddle_duration_minutes =
+        static_cast<std::uint32_t>(std::strtoul(value->c_str(), nullptr, 10));
+  }
 }
 
 }  // namespace detail
@@ -246,6 +268,10 @@ auto RuntimeConfig::FromDefaults() -> RuntimeConfig {
       .matrix_homeserver_url = std::nullopt,
       .matrix_server_name = std::nullopt,
       .matrix_token_expires_in_seconds = std::nullopt,
+      .calls_enabled = false,
+      .calls_token_backend_url = std::nullopt,
+      .calls_account_bearer = std::nullopt,
+      .calls_huddle_duration_minutes = std::nullopt,
       .swagger = false,
   };
 }
@@ -309,6 +335,12 @@ auto RuntimeConfig::FromCli(int argc, char* argv[]) -> RuntimeConfig {
       cfg.matrix_server_name = file_config.matrix->server_name;
       cfg.matrix_token_expires_in_seconds = file_config.matrix->token_expires_in_seconds;
     }
+    if (file_config.calls) {
+      cfg.calls_enabled = file_config.calls->enabled.value_or(false);
+      cfg.calls_token_backend_url = file_config.calls->token_backend_url;
+      cfg.calls_account_bearer = file_config.calls->account_bearer;
+      cfg.calls_huddle_duration_minutes = file_config.calls->huddle_duration_minutes;
+    }
   }
 
   if (cli_bind_host) {
@@ -367,6 +399,12 @@ auto RuntimeConfig::ToStaticConfigYaml() const -> std::string {
                                   .homeserver_url = matrix_homeserver_url,
                                   .server_name = matrix_server_name,
                                   .token_expires_in_seconds = matrix_token_expires_in_seconds,
+                              },
+                              ServerCallsConfig{
+                                  .enabled = calls_enabled,
+                                  .token_backend_url = calls_token_backend_url,
+                                  .account_bearer = calls_account_bearer,
+                                  .huddle_duration_minutes = calls_huddle_duration_minutes,
                               },
                               swagger);
 }

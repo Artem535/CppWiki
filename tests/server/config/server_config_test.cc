@@ -141,6 +141,11 @@ matrix:
   homeserver_url: "https://matrix.example.test"
   server_name: "example.test"
   token_expires_in_seconds: 1800
+calls:
+  enabled: true
+  token_backend_url: "http://127.0.0.1:8091"
+  account_bearer: "test-service-account"
+  huddle_duration_minutes: 45
 )";
   }
 
@@ -163,6 +168,13 @@ matrix:
           "yaml matrix.server_name should be applied");
   Require(cfg.matrix_token_expires_in_seconds == std::optional<std::uint32_t>{1800},
           "yaml matrix.token_expires_in_seconds should be applied");
+  Require(cfg.calls_enabled, "yaml calls.enabled should be applied");
+  Require(cfg.calls_token_backend_url == std::optional<std::string>{"http://127.0.0.1:8091"},
+          "yaml calls.token_backend_url should be applied");
+  Require(cfg.calls_account_bearer == std::optional<std::string>{"test-service-account"},
+          "yaml calls.account_bearer should be applied");
+  Require(cfg.calls_huddle_duration_minutes == std::optional<std::uint32_t>{45},
+          "yaml calls.huddle_duration_minutes should be applied");
 
   const auto yaml = cfg.ToStaticConfigYaml();
   Require(yaml.find("matrix-config:") != std::string::npos,
@@ -175,6 +187,12 @@ matrix:
           "static config must contain the matrix token revoke handler");
   Require(yaml.find("path: /api/v1/chat/matrix-token/revoke") != std::string::npos,
           "static config must contain the matrix token revoke path");
+  Require(yaml.find("handler-huddle:") != std::string::npos,
+          "static config must contain the huddle handler");
+  Require(yaml.find("path: /api/v1/chat/huddle") != std::string::npos,
+          "static config must contain the huddle handler path");
+  Require(yaml.find("calls-config:") != std::string::npos,
+          "static config must contain the calls config component");
 
   std::filesystem::remove(config_path);
 }

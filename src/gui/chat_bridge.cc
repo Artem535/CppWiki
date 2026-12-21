@@ -1,6 +1,7 @@
 #include "gui/chat_bridge.h"
 
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QPointer>
 #include <QSettings>
 #include <QTimer>
@@ -10,6 +11,7 @@
 #include <limits>
 
 #include "backend/backend_client.h"
+#include "backend/huddle_result.h"
 #include "backend/matrix_token_result.h"
 
 namespace cppwiki::gui {
@@ -76,6 +78,45 @@ void ChatBridge::RequestSession(bool force) {
 
 void ChatBridge::requestSession() {
   RequestSession(false);
+}
+
+void ChatBridge::requestHuddle() {
+  if (huddle_in_flight_) {
+    return;
+  }
+  if (backend_client_ == nullptr || !backend_client_->HasAccessToken() ||
+      backend_client_->BaseUrl().trimmed().isEmpty()) {
+    emit huddleFailed(
+        QStringLiteral("CppWiki session is not available. Sign in to CppWiki to start a Huddle."));
+    return;
+  }
+
+  huddle_in_flight_ = true;
+  const QPointer<ChatBridge> self(this);
+  backend_client_->RequestHuddle(
+      [self](bool ok, const backend::HuddleResult& result, const QString& error) {
+        if (self == nullptr) {
+          return;
+        }
+        self->huddle_in_flight_ = false;
+        if (!ok) {
+          emit self->huddleFailed(QStringLiteral("Could not start Huddle: %1").arg(error));
+          return;
+        }
+        emit self->huddleReady(result.invitation_url, result.meeting_ref, result.scheduled_start,
+                               result.scheduled_end);
+      });
+}
+
+void ChatBridge::openHuddle(QString invitation_url) {
+  const QUrl url(invitation_url.trimmed());
+  if (!url.isValid() || url.scheme() != QStringLiteral("https") || url.host().isEmpty()) {
+    emit huddleFailed(QStringLiteral("The Huddle invitation URL is not valid."));
+    return;
+  }
+  if (!QDesktopServices::openUrl(url)) {
+    emit huddleFailed(QStringLiteral("Could not open the Huddle in the system browser."));
+  }
 }
 
 void ChatBridge::ApplySession(const backend::MatrixTokenResult& result) {
