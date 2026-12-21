@@ -1,6 +1,7 @@
 #include "gui/document_editor_host.h"
 
 #include <QStackedWidget>
+#include <QVBoxLayout>
 #include <utility>
 
 #include "document/document_kind_editor.h"
@@ -10,6 +11,10 @@ namespace cppwiki::gui {
 
 DocumentEditorHost::DocumentEditorHost(QWidget* web_editor, QWidget* parent)
     : QWidget(parent), stack_(new QStackedWidget(this)), web_editor_(web_editor) {
+  auto* layout = new QVBoxLayout(this);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(0);
+  layout->addWidget(stack_);
   stack_->addWidget(web_editor_);
 }
 
