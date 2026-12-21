@@ -170,4 +170,6 @@ open.
 
 The full Sessio client/timeline migration decision remains tracked by #254. This slice implements
 the calendar + clients/colleagues/groups part of that direction and leaves external sync and mail
-to later slices.
+to later slices. The provider-neutral invitation/outbox core landed separately in
+xref:architecture/Mail_Plugin.adoc[Mail Plugin Core] (issue #295); the on-prem EWS transport is
+the next mail slice.

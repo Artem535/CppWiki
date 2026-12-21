@@ -99,6 +99,8 @@ class MainWindow final : public QMainWindow {
   // Lazily creates the calendar plugin's native view when the Calendar rail mode is selected.
   // The rail slot is app-level; the view itself comes from the plugin registry.
   void EnsureCalendarView();
+  // Same for the Mail plugin's native Mail mode.
+  void EnsureMailView();
   void UpdateBackendStatus();
   void UpdateSyncStatus();
   void ShowSyncDetailsDialog();
@@ -137,6 +139,10 @@ class MainWindow final : public QMainWindow {
   QVBoxLayout* calendar_page_layout_ = nullptr;
   QWidget* calendar_view_ = nullptr;
   std::unique_ptr<plugins::IViewContext> calendar_view_context_;
+  QWidget* mail_page_ = nullptr;
+  QVBoxLayout* mail_page_layout_ = nullptr;
+  QWidget* mail_view_ = nullptr;
+  std::unique_ptr<plugins::IViewContext> mail_view_context_;
   QWidget* shell_widget_ = nullptr;
   QGridLayout* shell_layout_ = nullptr;
   QWidget* current_sidebar_widget_ = nullptr;

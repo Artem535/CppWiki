@@ -22,6 +22,7 @@ class WorkspaceRailWidget final : public QWidget {
     kAiChat,
     kCode,
     kCalendar,
+    kMail,
   };
 
   explicit WorkspaceRailWidget(QWidget* parent = nullptr);
@@ -42,10 +43,12 @@ class WorkspaceRailWidget final : public QWidget {
   QAction* ai_chat_action_ = nullptr;
   QAction* code_action_ = nullptr;
   QAction* calendar_action_ = nullptr;
+  QAction* mail_action_ = nullptr;
   QToolButton* documents_button_ = nullptr;
   QToolButton* ai_chat_button_ = nullptr;
   QToolButton* code_button_ = nullptr;
   QToolButton* calendar_button_ = nullptr;
+  QToolButton* mail_button_ = nullptr;
   Mode current_mode_ = Mode::kDocuments;
 };
 

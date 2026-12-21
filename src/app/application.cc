@@ -34,6 +34,7 @@
 #include "plugins/executor.h"
 #include "plugins/host.h"
 #include "plugins/live_prompter/live_prompter_plugin.h"
+#include "plugins/mail/mail_plugin.h"
 #include "plugins/meeting_summary/meeting_summary_plugin.h"
 #include "plugins/outline_connector/outline_connector_plugin.h"
 #include "plugins/platform_services.h"
@@ -230,6 +231,10 @@ Application::Application(int& argc, char** argv) : qt_application_(argc, argv) {
   const auto calendar_error = plugins::RegisterCalendarPlugin(*plugin_host_);
   if (!calendar_error.empty()) {
     spdlog::error("Could not register the calendar plugin: {}", calendar_error);
+  }
+  const auto mail_error = plugins::RegisterMailPlugin(*plugin_host_);
+  if (!mail_error.empty()) {
+    spdlog::error("Could not register the mail plugin: {}", mail_error);
   }
   prompter_key_cache_ = std::make_shared<PrompterKeyCache>();
   prompter_key_store_ = std::make_unique<auth::AiApiKeyStore>(

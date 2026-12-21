@@ -50,6 +50,7 @@
 #include "gui/workspace_rail_widget.h"
 #include "plugins/calendar/calendar_plugin.h"
 #include "plugins/host.h"
+#include "plugins/mail/mail_plugin.h"
 #include "sync/sync_service.h"
 
 namespace cppwiki {
@@ -709,6 +710,17 @@ void MainWindow::BuildUi() {
   calendar_unavailable->setWordWrap(true);
   calendar_page_layout_->addWidget(calendar_unavailable, 1);
   mode_stack_->addWidget(calendar_page_);
+  mail_page_ = new QWidget(mode_stack_);
+  mail_page_->setObjectName(QStringLiteral("mailModePage"));
+  mail_page_layout_ = new QVBoxLayout(mail_page_);
+  mail_page_layout_->setContentsMargins(0, 0, 0, 0);
+  auto* mail_unavailable =
+      new QLabel(QStringLiteral("The Mail plugin is not available in this profile."), mail_page_);
+  mail_unavailable->setObjectName(QStringLiteral("mailUnavailableLabel"));
+  mail_unavailable->setAlignment(Qt::AlignCenter);
+  mail_unavailable->setWordWrap(true);
+  mail_page_layout_->addWidget(mail_unavailable, 1);
+  mode_stack_->addWidget(mail_page_);
   mode_stack_->setCurrentWidget(shell_widget_);
   root_layout->addWidget(mode_stack_, 1);
 
@@ -775,6 +787,10 @@ void MainWindow::HandleModeSelected(gui::WorkspaceRailWidget::Mode mode) {
       EnsureCalendarView();
       mode_stack_->setCurrentWidget(calendar_page_);
       break;
+    case gui::WorkspaceRailWidget::Mode::kMail:
+      EnsureMailView();
+      mode_stack_->setCurrentWidget(mail_page_);
+      break;
   }
 }
 
@@ -810,6 +826,39 @@ void MainWindow::EnsureCalendarView() {
     delete item;
   }
   calendar_page_layout_->addWidget(calendar_view_);
+}
+
+void MainWindow::EnsureMailView() {
+  if (mail_view_ != nullptr || mail_page_layout_ == nullptr || context_ == nullptr ||
+      context_->plugin_host == nullptr) {
+    return;
+  }
+  auto& host = *context_->plugin_host;
+  const auto* contribution =
+      host.Ui().Find(plugins::kMailPluginId, plugins::kMailRailContributionId);
+  if (contribution == nullptr || contribution->contribution.slot != "rail.mode" ||
+      contribution->contribution.surface != plugins::SurfaceKind::kNative) {
+    return;
+  }
+  mail_view_context_ = std::make_unique<app::PluginViewContext>(
+      std::string(plugins::kMailPluginId), std::string(plugins::kMailRailContributionId),
+      &host.Ui());
+  if (!host.Ui().Activate(plugins::kMailPluginId, plugins::kMailRailContributionId,
+                          *mail_view_context_)) {
+    return;
+  }
+  const auto* active = host.Ui().Find(plugins::kMailPluginId, plugins::kMailRailContributionId);
+  if (active == nullptr || active->view == nullptr) {
+    return;
+  }
+  mail_view_ = active->view;
+  while (auto* item = mail_page_layout_->takeAt(0)) {
+    if (auto* widget = item->widget()) {
+      widget->deleteLater();
+    }
+    delete item;
+  }
+  mail_page_layout_->addWidget(mail_view_);
 }
 
 void MainWindow::UpdateBackendStatus() {
