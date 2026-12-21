@@ -1,8 +1,13 @@
 #include "gui/matrix_web_chat_page.h"
 
+#include <QByteArray>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHostAddress>
+#include <QMimeDatabase>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWebChannel>
@@ -35,6 +40,10 @@ MatrixWebChatPage::MatrixWebChatPage(QWidget* parent) : QWidget(parent) {
   channel_->registerObject(ToQString(constants::kMatrixChatBridgeObjectName), bridge_);
   view_->page()->setWebChannel(channel_);
   InstallWebChannelScript();
+
+  asset_server_ = new QTcpServer(this);
+  connect(asset_server_, &QTcpServer::newConnection, this,
+          &MatrixWebChatPage::HandleAssetConnections);
 
   // The chat's voice-clip recorder needs microphone capture. Only audio capture is granted;
   // every other permission request (video, geolocation, notifications, clipboard, ...) is denied.
@@ -86,6 +95,69 @@ void MatrixWebChatPage::HandleAuthTokenChanged(const QString& access_token) {
   bridge_->HandleAuthTokenChanged(access_token);
 }
 
+void MatrixWebChatPage::StartAssetServer() {
+  if (asset_server_ == nullptr || asset_server_->isListening() || chat_dist_directory_.isEmpty()) {
+    return;
+  }
+  if (!asset_server_->listen(QHostAddress::LocalHost, 0)) {
+    qWarning("Could not start the local chat asset server: %s",
+             asset_server_->errorString().toUtf8().constData());
+  }
+}
+
+void MatrixWebChatPage::HandleAssetConnections() {
+  while (QTcpSocket* socket = asset_server_->nextPendingConnection()) {
+    connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+    connect(socket, &QTcpSocket::readyRead, this, [this, socket]() {
+      QByteArray buffer = socket->property("cppwiki-chat-http-buffer").toByteArray();
+      buffer += socket->readAll();
+      if (!buffer.contains("\r\n\r\n")) {
+        socket->setProperty("cppwiki-chat-http-buffer", buffer);
+        return;
+      }
+
+      const QList<QByteArray> request_line = buffer.left(buffer.indexOf("\r\n")).split(' ');
+      QByteArray response =
+          "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n"
+          "Connection: close\r\n\r\n";
+      if (request_line.size() >= 2 && request_line[0] == "GET") {
+        QString path = QUrl::fromPercentEncoding(request_line[1]);
+        const qsizetype query = path.indexOf(QLatin1Char('?'));
+        if (query >= 0) {
+          path.truncate(query);
+        }
+        if (path == QLatin1String("/")) {
+          path = QStringLiteral("/chat.html");
+        }
+        const QString relative = path.mid(1);
+        const QDir root(chat_dist_directory_);
+        const QFileInfo file_info(root.filePath(relative));
+        const QString canonical_root = root.canonicalPath();
+        const QString canonical_file = file_info.canonicalFilePath();
+        if (!relative.contains(QLatin1String("..")) && file_info.isFile() &&
+            canonical_file.startsWith(canonical_root + QLatin1Char('/'))) {
+          QFile file(file_info.absoluteFilePath());
+          if (file.open(QIODevice::ReadOnly)) {
+            const QByteArray body = file.readAll();
+            QString mime = QMimeDatabase().mimeTypeForFile(file_info).name();
+            if (file_info.suffix() == QLatin1String("js") ||
+                file_info.suffix() == QLatin1String("mjs")) {
+              mime = QStringLiteral("text/javascript");
+            }
+            response =
+                QByteArrayLiteral("HTTP/1.1 200 OK\r\nContent-Type: ") + mime.toUtf8() +
+                QByteArrayLiteral("\r\nContent-Length: ") + QByteArray::number(body.size()) +
+                QByteArrayLiteral("\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n") +
+                body;
+          }
+        }
+      }
+      socket->write(response);
+      socket->disconnectFromHost();
+    });
+  }
+}
+
 void MatrixWebChatPage::LoadChat() {
   if (view_ == nullptr || chat_dist_directory_.isEmpty()) {
     return;
@@ -94,6 +166,12 @@ void MatrixWebChatPage::LoadChat() {
   const QFileInfo chat_index(QDir(chat_dist_directory_).filePath(QStringLiteral("chat.html")));
   if (chat_index.exists() && chat_index.isFile()) {
     loaded_ = true;
+    StartAssetServer();
+    if (asset_server_ != nullptr && asset_server_->isListening()) {
+      view_->load(
+          QUrl(QStringLiteral("http://127.0.0.1:%1/chat.html").arg(asset_server_->serverPort())));
+      return;
+    }
     view_->load(QUrl::fromLocalFile(chat_index.absoluteFilePath()));
     return;
   }

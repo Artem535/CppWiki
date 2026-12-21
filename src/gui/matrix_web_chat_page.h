@@ -4,6 +4,8 @@
 #include <QString>
 #include <QWidget>
 
+class QTcpServer;
+class QTcpSocket;
 class QWebChannel;
 class QWebEngineView;
 
@@ -36,10 +38,13 @@ class MatrixWebChatPage final : public QWidget {
  private:
   void LoadChat();
   void InstallWebChannelScript();
+  void StartAssetServer();
+  void HandleAssetConnections();
 
   QWebEngineView* view_ = nullptr;
   QWebChannel* channel_ = nullptr;
   ChatBridge* bridge_ = nullptr;
+  QTcpServer* asset_server_ = nullptr;
   QString chat_dist_directory_;
   bool loaded_ = false;
 };
