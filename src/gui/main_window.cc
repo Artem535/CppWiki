@@ -343,8 +343,8 @@ void MainWindow::CreateInitialPage() {
     return;
   }
 
-  if (current_sidebar_widget_ != nullptr && shell_layout_ != nullptr) {
-    shell_layout_->removeWidget(current_sidebar_widget_);
+  if (current_sidebar_widget_ != nullptr && sidebar_host_layout_ != nullptr) {
+    sidebar_host_layout_->removeWidget(current_sidebar_widget_);
     current_sidebar_widget_->deleteLater();
     current_sidebar_widget_ = nullptr;
   }
@@ -357,6 +357,10 @@ void MainWindow::CreateInitialPage() {
   // Create the main page with the application context
   auto* page = new Page(*context_, this);
   connect(page, &Page::settingsRequested, this, [this]() { ShowSettingsDialog(); });
+  connect(page, &Page::documentsModeRequested, this, [this]() {
+    workspace_rail_->SetCurrentMode(gui::WorkspaceRailWidget::Mode::kDocuments);
+    HandleModeSelected(gui::WorkspaceRailWidget::Mode::kDocuments);
+  });
   connect(page, &Page::documentStatusChanged, this, [this](const QString& message, bool is_error) {
     UpdateDocumentStatus(message, is_error);
   });
@@ -383,8 +387,10 @@ void MainWindow::CreateInitialPage() {
   current_sidebar_widget_ = current_page_->SidebarWidget();
   current_content_widget_ = current_page_->ContentWidget();
 
+  if (sidebar_host_layout_ != nullptr) {
+    sidebar_host_layout_->addWidget(current_sidebar_widget_, 1);
+  }
   if (shell_layout_ != nullptr) {
-    shell_layout_->addWidget(current_sidebar_widget_, 0, 0, 2, 1);
     shell_layout_->addWidget(current_content_widget_, 1, 1);
   }
   // current_sidebar_widget_/current_content_widget_ are siblings of header_row under
@@ -392,6 +398,10 @@ void MainWindow::CreateInitialPage() {
   // ApplyStylesheetToSafeDescendants()'s comment). Re-applied here since Page (and therefore
   // these two widgets) is recreated each time CreateInitialPage() runs.
   ApplyStylesheetToSafeDescendants(current_accent_color_);
+  if (workspace_rail_ != nullptr) {
+    current_page_->SetDocumentTreeVisible(workspace_rail_->CurrentMode() ==
+                                          gui::WorkspaceRailWidget::Mode::kDocuments);
+  }
   setWindowTitle(QStringLiteral("CppWiki - %1").arg(current_page_->Title()));
   UpdateDocumentStatus(QStringLiteral("Document: ready"), false);
   UpdateCollaborationStatus(QStringLiteral("Collab: idle"),
@@ -670,11 +680,12 @@ void MainWindow::BuildUi() {
 
   shell_layout_->addWidget(header_row, 0, 1);
 
-  // The workspace rail (ADR-014) fully replaces the central content area per
-  // mode. Documents mode is the pre-existing shell_widget_ (document tree +
-  // Page), now one of N pages behind the mode stack rather than the only
-  // thing MainWindow shows. AI Chat/Code are infrastructure-only placeholders
-  // here; their real content is separate follow-up work (issues #29-#32).
+  // The workspace rail (ADR-014) switches the central content area per mode. Its sidebar host
+  // stays beside the rail in every mode so the app title and Settings/Trash/auth footer remain
+  // shared shell chrome; Page hides its Documents tree outside Documents mode, preserving the
+  // ADR-014 full-mode replacement rule for the document tree and editor. AI Chat/Code are
+  // infrastructure-only placeholders here; their real content is separate follow-up work
+  // (issues #29-#32).
   auto* root_widget = new QWidget(this);
   auto* root_layout = new QHBoxLayout(root_widget);
   root_layout->setContentsMargins(0, 0, 0, 0);
@@ -684,6 +695,13 @@ void MainWindow::BuildUi() {
   connect(workspace_rail_, &gui::WorkspaceRailWidget::modeSelected, this,
           &MainWindow::HandleModeSelected);
   root_layout->addWidget(workspace_rail_, 0);
+
+  sidebar_host_ = new QWidget(root_widget);
+  sidebar_host_->setObjectName(QStringLiteral("globalSidebarHost"));
+  sidebar_host_layout_ = new QVBoxLayout(sidebar_host_);
+  sidebar_host_layout_->setContentsMargins(0, 0, 0, 0);
+  sidebar_host_layout_->setSpacing(0);
+  root_layout->addWidget(sidebar_host_, 0);
 
   mode_stack_ = new QStackedWidget(root_widget);
   mode_stack_->addWidget(shell_widget_);
@@ -772,6 +790,9 @@ void MainWindow::BuildUi() {
 void MainWindow::HandleModeSelected(gui::WorkspaceRailWidget::Mode mode) {
   if (mode_stack_ == nullptr) {
     return;
+  }
+  if (current_page_ != nullptr) {
+    current_page_->SetDocumentTreeVisible(mode == gui::WorkspaceRailWidget::Mode::kDocuments);
   }
   switch (mode) {
     case gui::WorkspaceRailWidget::Mode::kDocuments:

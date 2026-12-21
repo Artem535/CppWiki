@@ -133,6 +133,8 @@ class MainWindow final : public QMainWindow {
   Page* current_page_ = nullptr;
   gui::WorkspaceRailWidget* workspace_rail_ = nullptr;
   QStackedWidget* mode_stack_ = nullptr;
+  QWidget* sidebar_host_ = nullptr;
+  QVBoxLayout* sidebar_host_layout_ = nullptr;
   QWidget* ai_chat_page_ = nullptr;
   QWidget* code_page_ = nullptr;
   QWidget* calendar_page_ = nullptr;
