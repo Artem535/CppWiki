@@ -56,5 +56,10 @@ its own SQLite database and service account:
 The dedicated token-backend was verified on `psy`: service-account creation, authenticated meeting
 creation, invitation URL issuance, and public redemption into a LiveKit client token all returned
 `200`; the test meeting was invalidated afterwards. The CppWiki server endpoint and desktop bridge
-are covered by the calls-config test and the Huddle result parser test; live end-to-end verification
-is recorded on issue #299 after the server image deployment.
+are covered by the calls-config test and the Huddle result parser test.
+
+The official server image (run 50818001529) was deployed, and the temporary Huddle sidecar was
+removed. With a real Authentik/CppWiki JWT, the live `POST https://api.cppwiki.ru/api/v1/chat/huddle`
+created a meeting and returned an invitation that redeemed for a LiveKit client token. The desktop
+Huddle button was also verified against the same backend: it posted the `Huddle:` Matrix message,
+showed the banner, and opened the invitation URL.
