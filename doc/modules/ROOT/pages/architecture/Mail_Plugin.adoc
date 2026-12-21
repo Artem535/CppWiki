@@ -3,19 +3,19 @@
 :toc:
 :toclevels: 3
 
-*Status:* Provider-neutral mail core implemented as the first mail slice (issue #295). The
-on-prem EWS transport adapter is the next slice; this one has no network or credential access.
+*Status:* Provider-neutral mail core (issue #295) and the on-prem EWS invitation transport
+(issue #300) are implemented. Exchange calendar sync is the next slice.
 
 == Purpose
 
 The mail plugin turns a CppWiki `calendarEvent` into an RFC 5545 invitation, persists it in a
 local outbox and lets the user preview, copy or save the `.ics`. It is deliberately provider
-neutral so the same invitation can later be sent through the old on-prem EWS deployment, another
-mail transport, or attached manually.
+neutral: the same invitation can be sent through the old on-prem EWS deployment, another mail
+transport, or attached manually.
 
-The target Exchange environment is an old on-prem EWS deployment (Basic/NTLM). The next slice will
-use the ready-made `ews-cpp` component (Apache-2.0) behind the mail plugin and consume this
-outbox. `libical` (MPL-2.0, available through vcpkg) is already used for the iCalendar layer.
+The target Exchange environment is an old on-prem EWS deployment (Basic/NTLM). Invitations are
+sent through the ready-made `ews-cpp` component (Apache-2.0); `libical` (MPL-2.0, available
+through vcpkg) builds the iCalendar layer.
 
 == Components
 
@@ -30,16 +30,25 @@ attendee emails; convert recurrence to RRULE/EXDATE.
 |`src/mail/mail_outbox.*` |`cppwiki_mail`
 |JSON outbox in `plugin-data/outbox.json`: queue, load, remove and update status/error.
 
+|`src/mail/ews_transport.*` |`cppwiki_mail`
+|EWS invitation send through `ews-cpp`: HTTP(S) URL and host allowlist, NTLM/Basic auth, create a
+draft message, attach `invitation.ics`, send it, update outbox statuses.
+
 |`src/plugins/mail/` |`cppwiki_plugin_mail`
 |Tier A `cppwiki.mail` view plugin: native Mail rail mode, event list, invitation preview,
-copy/save/queue actions and outbox list.
+copy/save/queue actions, outbox list and EWS batch send.
 
 |`Settings -> Mail` |desktop
-|Organizer name and email used as the `ORGANIZER` in generated invitations.
+|Organizer name/email and EWS URL/domain/username/auth; EWS password in the OS keychain.
 |===
 
-The plugin manifest grants only document read for `calendarEvent`, `clientProfile`,
-`colleagueProfile` and `colleagueGroup`, plus `plugin-data` storage:
+`ews-cpp` is fetched at configure time (pinned commit) as the `cppwiki_ews` interface target. It is
+header-only and uses libcurl, which is already in the project's vcpkg manifest.
+
+The base plugin manifest grants document read for `calendarEvent`, `clientProfile`,
+`colleagueProfile` and `colleagueGroup`, plus `plugin-data` storage. When an EWS URL host is
+configured at application startup, registration adds `network: [host]` and
+`credentials: ["ews-password"]` to the manifest:
 
 [source,json]
 ----
@@ -53,12 +62,18 @@ The plugin manifest grants only document read for `calendarEvent`, `clientProfil
     "documents": {
       "read": ["calendarEvent", "clientProfile", "colleagueProfile", "colleagueGroup"]
     },
-    "filesystem": ["plugin-data"]
+    "filesystem": ["plugin-data"],
+    "network": ["exchange.example.com"],
+    "credentials": ["ews-password"]
   }
 }
 ----
 
-There is no network, credential, document-write or event permission in this slice.
+`ews-cpp` uses libcurl directly rather than the host `INetworkBroker`. To keep the boundary
+explicit, the manifest is built from the configured EWS host at startup and the transport checks
+the current EWS URL host against that runtime allowlist before every send. Changing the EWS URL
+host requires an application restart. This is the reviewed first-party exception noted in the
+transport design; routing ews-cpp through a host transport adapter remains a follow-up.
 
 == Invitation model
 
@@ -100,14 +115,13 @@ DST. The event title/description and organizer name are escaped by libical.
 
 The outbox is `plugin-data/outbox.json`, owned by the mail plugin. Each entry stores an id, the
 whole invitation (event id/title, recipients, subject, body, ICS, organizer), status, error,
-created_at and updated_at. New invitations are queued with status `queued`; no network transport
-sends them yet. The next EWS adapter will consume queued entries and update their status/error
-through `MailOutbox::UpdateStatus`.
+created_at and updated_at. New invitations are queued with status `queued`. EWS sending updates
+each non-`sent` entry to `sent` on success or `error` with a sanitized message; failed entries are
+retried by the next send action.
 
 The file is written atomically with `QSaveFile`. A missing file is an empty outbox; corrupt JSON
 or an entry without an id is a readable error. The outbox is plugin data, not a workspace
-document, so it is not currently in workspace backup/sync; this can be revisited when EWS
-sending lands.
+document, so it is not currently in workspace backup/sync; this can be revisited later.
 
 == Mail view
 
@@ -120,6 +134,8 @@ events and contact documents, lists calendar events and queued invitations, and 
 * **Preview** — reopens a queued invitation; **Copy .ics** and **Save .ics...** are available both
   in the preview and on the selected outbox entry.
 * **Delete** — removes a queued invitation from the local outbox.
+* **Send queued via EWS** — validates the EWS URL/host allowlist and credentials, sends every
+  non-`sent` invitation, updates the outbox statuses and shows sent/failed counts.
 * **Refresh** — rereads events/contacts and the outbox.
 
 The shell exposes the native view through `UiRegistry::Activate` and
@@ -127,25 +143,39 @@ The shell exposes the native view through `UiRegistry::Activate` and
 state. The invitation preview is read-only; subject/body editing and recipient editing are
 follow-ups.
 
-== EWS next slice
+== EWS invitation transport
 
-The on-prem EWS adapter is tracked separately. Planned shape:
+`ValidateEwsConfig` rejects an invalid/empty URL, a host outside the runtime manifest allowlist,
+missing username/password or an unknown auth mode before any network request. `SendEwsInvitation`
+then:
 
-* use `ews-cpp` for EWS SOAP (CalendarItem/Message, create/send, Basic/NTLM);
-* store EWS endpoint/domain/username in plugin settings and the password in the credentials
-  facade;
-* consume queued outbox entries, send invitations through Exchange, update statuses;
-* later add calendar sync (import/update/delete) with a revision/change-key cursor and the same
-  conservative deletion/conflict policy as the calendar domain;
-* resolve the network-permission question: `ews-cpp` uses libcurl, so the adapter must either
-  route through a host-provided transport adapter or be an explicitly reviewed Tier A exception.
+* creates an `ews::service` for the configured URL with `basic_credentials` or NTLM
+  (domain/username/password);
+* creates a message with the invitation subject/body and all outbox recipients;
+* saves it as a draft, attaches `invitation.ics` as `text/calendar; method=REQUEST; charset=UTF-8`
+  (base64 content via `ews::attachment::from_base64`), then calls `send_item`;
+* catches transport/auth errors, replaces any occurrence of the password with `***`, truncates
+  the error to a readable length and returns a user-facing message.
+
+`SendQueuedEwsInvitations` drives the outbox: it skips `sent` entries, sends the rest, updates each
+entry to `sent`/`error`, and reports sent/failed counts. Configuration/outbox errors do not modify
+entries. The authenticated Exchange account is the sender; the organizer identity in the ICS comes
+from `Settings -> Mail`.
+
+The Exchange calendar sync (import/update/delete with change-key cursor and the calendar's
+conservative deletion/conflict policy) is the next slice. EWS message sending deliberately uses the
+libical `.ics` attachment rather than mapping CppWiki recurrence to Exchange `CalendarItem`
+recurrence, so recurring invitations are complete on the first send. The current Mail view batch
+send runs synchronously on the UI thread; moving it to a worker with progress is a follow-up.
 
 == Tests and verification
 
 * `cppwiki_mail_plugin_core_tests` — libical generation/parsing, group expansion, deduplication,
   RRULE/EXDATE/UNTIL, organizer and recipient errors, outbox round-trip, status update, removal and
   corrupt-file handling.
-* `cppwiki_mail_plugin_tests` — manifest registration, native Mail view activation, event list and
-  queued invitation display.
-* `cppwiki_mail_plugin_core_tests` and `cppwiki_mail_plugin_tests` are part of the full CTest
-  matrix; final counts are recorded in issue #295 / the MR.
+* `cppwiki_mail_plugin_tests` — manifest registration, dynamic EWS host/credential manifest,
+  native Mail view activation, event/outbox lists and the EWS batch-send action.
+* `cppwiki_ews_transport_tests` — config/host validation and an in-process local EWS SOAP stub:
+  CreateItem/CreateAttachment/SendItem, subject/recipient/ICS attachment checks, and outbox status
+  becoming `sent`.
+* These tests are part of the full CTest matrix; final counts are recorded in issue #300 / the MR.

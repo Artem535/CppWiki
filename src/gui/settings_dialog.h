@@ -9,6 +9,7 @@
 
 class QFormLayout;
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QSpinBox;
 class QStackedWidget;
@@ -94,8 +95,14 @@ class SettingsDialog final : public QDialog {
   oclero::qlementine::LineEdit* calendar_workspace_edit_ = nullptr;
   oclero::qlementine::LineEdit* mail_organizer_name_edit_ = nullptr;
   oclero::qlementine::LineEdit* mail_organizer_email_edit_ = nullptr;
+  oclero::qlementine::LineEdit* mail_ews_url_edit_ = nullptr;
+  oclero::qlementine::LineEdit* mail_ews_domain_edit_ = nullptr;
+  oclero::qlementine::LineEdit* mail_ews_username_edit_ = nullptr;
+  QComboBox* mail_ews_auth_combo_ = nullptr;
+  oclero::qlementine::LineEdit* mail_ews_password_edit_ = nullptr;
   plugins::PluginHost* plugin_host_ = nullptr;
   std::unique_ptr<auth::KeychainCredentials> outline_credentials_;
+  std::unique_ptr<auth::KeychainCredentials> mail_credentials_;
 };
 
 }  // namespace cppwiki::gui

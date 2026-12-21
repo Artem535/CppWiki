@@ -1599,3 +1599,18 @@ target_link_libraries(cppwiki_mail_plugin_tests
 )
 cppwiki_apply_common_options(cppwiki_mail_plugin_tests)
 add_test(NAME cppwiki_mail_plugin_tests COMMAND cppwiki_mail_plugin_tests)
+
+add_executable(cppwiki_ews_transport_tests
+  mail/ews_transport_test.cc
+)
+target_include_directories(cppwiki_ews_transport_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_ews_transport_tests
+  PRIVATE
+    cppwiki_mail
+    cppwiki_calendar
+    cppwiki_document
+    Qt6::Core
+    Qt6::Network
+)
+cppwiki_apply_common_options(cppwiki_ews_transport_tests)
+add_test(NAME cppwiki_ews_transport_tests COMMAND cppwiki_ews_transport_tests)

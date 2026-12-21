@@ -8,6 +8,8 @@ add_library(cppwiki_mail STATIC
         mail_invitation.h
         mail_outbox.cc
         mail_outbox.h
+        ews_transport.cc
+        ews_transport.h
 )
 
 target_include_directories(cppwiki_mail
@@ -19,6 +21,7 @@ target_link_libraries(cppwiki_mail
         PUBLIC
         cppwiki_calendar
         cppwiki_document
+        cppwiki_ews
         Qt6::Core
         ical
 )

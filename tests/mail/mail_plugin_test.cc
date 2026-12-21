@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QListWidget>
+#include <QPushButton>
 #include <QString>
 #include <cstdlib>
 #include <filesystem>
@@ -17,6 +18,7 @@
 #include "plugins/executor.h"
 #include "plugins/host.h"
 #include "plugins/mail/mail_view.h"
+#include "plugins/manifest.h"
 #include "storage/document_access.h"
 #include "storage/file_document_repository.h"
 
@@ -60,6 +62,26 @@ auto MakeRepository(std::string_view name) -> std::shared_ptr<storage::FileDocum
   std::filesystem::remove_all(directory);
   return std::make_shared<storage::FileDocumentRepository>(
       storage::FileDocumentRepositoryOptions{.storage_directory = directory});
+}
+
+void TestManifestIncludesConfiguredEwsHostAndCredential() {
+  const auto parsed =
+      plugins::ParseManifest(plugins::MakeMailPluginManifest({"exchange.example.com"}));
+  Require(parsed.manifest.has_value(), "the EWS-enabled mail manifest should parse");
+  const auto& permissions = parsed.manifest->permissions;
+  Require(permissions.CanReachHost("exchange.example.com") &&
+              !permissions.CanReachHost("other.example.com"),
+          "only the configured EWS host should be allowed");
+  Require(permissions.CanUseCredential("ews-password"),
+          "the EWS-enabled manifest should allow the EWS password credential");
+  Require(permissions.CanReadKind("calendarEvent") && permissions.CanReadKind("clientProfile") &&
+              permissions.filesystem_plugin_data,
+          "the EWS-enabled manifest should keep the mail core permissions");
+
+  const auto plain = plugins::ParseManifest(plugins::MakeMailPluginManifest({}));
+  Require(plain.manifest.has_value() && plain.manifest->permissions.network_hosts.empty() &&
+              plain.manifest->permissions.credential_ids.empty(),
+          "without an EWS host the mail plugin should keep no network or credential permission");
 }
 
 void TestMailViewShowsEventsAndOutbox() {
@@ -135,6 +157,8 @@ void TestMailViewShowsEventsAndOutbox() {
   Require(outbox_list->count() == 1 &&
               outbox_list->item(0)->text().contains(QStringLiteral("Invitation: Mail view event")),
           "the mail view should list queued invitations");
+  Require(view->findChild<QPushButton*>(QStringLiteral("mailSendQueued")) != nullptr,
+          "the mail view should expose the EWS batch send action");
   host.StopAll();
 }
 
@@ -143,6 +167,7 @@ void TestMailViewShowsEventsAndOutbox() {
 int main(int argc, char** argv) {
   qputenv("QT_QPA_PLATFORM", QByteArray("offscreen"));
   QApplication application(argc, argv);
+  TestManifestIncludesConfiguredEwsHostAndCredential();
   TestMailViewShowsEventsAndOutbox();
   std::cout << "mail plugin tests passed\n";
   return EXIT_SUCCESS;

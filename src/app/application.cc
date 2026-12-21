@@ -10,6 +10,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QUrl>
 #include <cstddef>
 #include <filesystem>
 #include <mutex>
@@ -232,7 +233,17 @@ Application::Application(int& argc, char** argv) : qt_application_(argc, argv) {
   if (!calendar_error.empty()) {
     spdlog::error("Could not register the calendar plugin: {}", calendar_error);
   }
-  const auto mail_error = plugins::RegisterMailPlugin(*plugin_host_);
+  std::vector<std::string> mail_ews_hosts;
+  {
+    const QSettings plugin_settings;
+    const auto ews_url =
+        plugin_settings.value(ToQString(plugins::kMailEwsUrlSettingsKey)).toString();
+    const auto host = QUrl(ews_url).host().toStdString();
+    if (!host.empty()) {
+      mail_ews_hosts.push_back(host);
+    }
+  }
+  const auto mail_error = plugins::RegisterMailPlugin(*plugin_host_, mail_ews_hosts);
   if (!mail_error.empty()) {
     spdlog::error("Could not register the mail plugin: {}", mail_error);
   }
