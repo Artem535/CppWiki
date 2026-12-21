@@ -20,6 +20,7 @@ constexpr int kHealthRefreshIntervalMs = 15000;
 constexpr int kHealthRequestTimeoutMs = 2000;
 constexpr int kLockHeartbeatIntervalMs = 10000;
 constexpr int kLockRequestTimeoutMs = 3000;
+constexpr int kHuddleRequestTimeoutMs = 10000;
 constexpr int kPresenceHeartbeatIntervalMs = 10000;
 constexpr int kPresenceRequestTimeoutMs = 3000;
 
@@ -283,6 +284,52 @@ void BackendClient::RequestMatrixToken(const QString& device_id, MatrixTokenCall
       return;
     }
     callback(true, *token, QString());
+  });
+}
+
+void BackendClient::RequestHuddle(HuddleCallback callback) {
+  if (!enabled_ || base_url_.trimmed().isEmpty()) {
+    callback(false, {}, QStringLiteral("Backend is not configured."));
+    return;
+  }
+  if (access_token_.trimmed().isEmpty()) {
+    callback(false, {}, QStringLiteral("Sign in to CppWiki first."));
+    return;
+  }
+
+  auto* reply =
+      network_manager_->post(MakeRequest(QUrl{ApiUrl(QStringLiteral("/api/v1/chat/huddle"))},
+                                         kHuddleRequestTimeoutMs, access_token_),
+                             QByteArrayLiteral("{}"));
+
+  connect(reply, &QNetworkReply::finished, this, [reply, callback = std::move(callback)]() mutable {
+    const auto error_text = ReplyErrorText(reply);
+    const auto payload = ParseJsonObject(reply);
+    reply->deleteLater();
+
+    const auto error = payload.value(QStringLiteral("error")).toObject();
+    const auto backend_message = error.value(QStringLiteral("message")).toString().trimmed();
+    if (!error_text.isEmpty()) {
+      callback(false, {},
+               backend_message.isEmpty()
+                   ? QStringLiteral("Huddle request failed: %1").arg(error_text)
+                   : backend_message);
+      return;
+    }
+    if (!payload.value(QStringLiteral("ok")).toBool()) {
+      callback(false, {},
+               backend_message.isEmpty() ? QStringLiteral("Huddle request was rejected.")
+                                         : backend_message);
+      return;
+    }
+
+    const auto result = EnvelopeResult(payload);
+    const auto huddle = ParseHuddleResult(result);
+    if (!huddle) {
+      callback(false, {}, QStringLiteral("Backend returned an incomplete Huddle response."));
+      return;
+    }
+    callback(true, *huddle, QString());
   });
 }
 

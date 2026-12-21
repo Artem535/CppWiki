@@ -42,13 +42,18 @@ struct ServerMatrixConfig final {
   std::optional<std::uint32_t> token_expires_in_seconds;
 };
 
-[[nodiscard]] auto MakeStaticConfigYaml(const std::string& host, std::uint16_t port,
-                                        const std::string& log_level,
-                                        const ServerAuthConfig& auth_config,
-                                        const ServerSyncConfig& sync_config,
-                                        const ServerAiConfig& ai_config,
-                                        const ServerMatrixConfig& matrix_config,
-                                        bool swagger_enabled) -> std::string;
+struct ServerCallsConfig final {
+  bool enabled{false};
+  std::optional<std::string> token_backend_url;
+  std::optional<std::string> account_bearer;
+  std::optional<std::uint32_t> huddle_duration_minutes;
+};
+
+[[nodiscard]] auto MakeStaticConfigYaml(
+    const std::string& host, std::uint16_t port, const std::string& log_level,
+    const ServerAuthConfig& auth_config, const ServerSyncConfig& sync_config,
+    const ServerAiConfig& ai_config, const ServerMatrixConfig& matrix_config,
+    const ServerCallsConfig& calls_config, bool swagger_enabled) -> std::string;
 
 }  // namespace cppwiki::server::config
 

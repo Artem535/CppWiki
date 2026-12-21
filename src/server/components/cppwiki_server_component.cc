@@ -6,11 +6,13 @@
 #include <userver/server/handlers/auth/handler_auth_config.hpp>
 
 #include "server/components/ai_config_component.h"
+#include "server/components/calls_config_component.h"
 #include "server/components/matrix_config_component.h"
 #include "server/components/sync_bootstrap_component.h"
 #include "server/handlers/admin_handler.h"
 #include "server/handlers/ai_handler.h"
 #include "server/handlers/health_handler.h"
+#include "server/handlers/huddle_handler.h"
 #include "server/handlers/lock_handler.h"
 #include "server/handlers/matrix_token_handler.h"
 #include "server/handlers/openapi_handler.h"
@@ -66,6 +68,8 @@ auto RegisterCppWikiComponents(userver::components::ComponentList& component_lis
   component_list.Append<MatrixConfigComponent>();
   component_list.Append<handlers::MatrixTokenHandler>();
   component_list.Append<handlers::MatrixTokenRevokeHandler>();
+  component_list.Append<CallsConfigComponent>();
+  component_list.Append<handlers::HuddleHandler>();
 
   static const auto kAuthCheckerRegistration =
       (userver::server::handlers::auth::RegisterAuthCheckerFactory<AuthCheckerFactory>(), true);

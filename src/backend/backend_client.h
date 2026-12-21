@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 
+#include "backend/huddle_result.h"
 #include "backend/matrix_token_result.h"
 #include "sync/sync_bootstrap.h"
 
@@ -36,6 +37,8 @@ struct DocumentAccessState final {
 
 using MatrixTokenCallback =
     std::function<void(bool success, const MatrixTokenResult& result, const QString& message)>;
+using HuddleCallback =
+    std::function<void(bool success, const HuddleResult& result, const QString& message)>;
 
 class BackendClient final : public QObject {
   Q_OBJECT
@@ -47,6 +50,7 @@ class BackendClient final : public QObject {
   void RefreshHealth();
   void SetAccessToken(QString access_token);
   void RequestMatrixToken(const QString& device_id, MatrixTokenCallback callback);
+  void RequestHuddle(HuddleCallback callback);
   void RevokeMatrixToken(const QString& session_id,
                          std::function<void(bool success, QString message)> callback);
   [[nodiscard]] auto HasAccessToken() const -> bool;

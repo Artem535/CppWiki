@@ -42,17 +42,16 @@ BlockNote/React editor via `QWebEngineView` and syncs documents through a userve
 ## Build
 
 Vcpkg manifest mode; `VCPKG_ROOT` must be set. Qt6 (6.8+ for desktop) is *not* installed via vcpkg — use
-system Qt or point `CMAKE_PREFIX_PATH` at an external install. Desktop builds use the native Matrix chat
-transport and require `QuotientQt6`; run `scripts/bootstrap-libquotient.sh` once before configuring (its
-default prefix `.deps/quotient-deps/usr` is added to `CMAKE_PREFIX_PATH` automatically). Server-only
-presets do not need it.
+system Qt or point `CMAKE_PREFIX_PATH` at an external install. The desktop Matrix chat is a React/
+`matrix-js-sdk` page hosted in QWebEngine; there is no libQuotient dependency. Build the editor and
+chat bundles with `-DCPPWIKI_BUILD_EDITOR_BUNDLE_WITH_APP=ON` (or the `editor_bundle` target).
+Server-only presets do not need it.
 
 ```bash
 export VCPKG_ROOT=/path/to/vcpkg
 
 # Desktop app + tests
-rtk scripts/bootstrap-libquotient.sh
-rtk cmake --preset debug [-DCMAKE_PREFIX_PATH=/path/to/Qt/6.10.3/gcc_64]
+rtk cmake --preset debug -DCPPWIKI_BUILD_EDITOR_BUNDLE_WITH_APP=ON [-DCMAKE_PREFIX_PATH=/path/to/Qt/6.10.3/gcc_64]
 rtk cmake --build --preset debug
 
 # Server only (no Qt/desktop app, no tests)
@@ -87,9 +86,10 @@ rtk npm ci
 rtk npm run build   # tsc --noEmit && vite build
 ```
 
-The desktop app loads `frontend/editor/dist/index.html`; if the bundle is missing it falls back to a
-static page with build instructions. `cppwiki_app` does not build the bundle by default — pass
-`-DCPPWIKI_BUILD_EDITOR_BUNDLE_WITH_APP=ON` (or build the `editor_bundle` CMake target directly) to wire it in.
+The desktop app loads `frontend/editor/dist/index.html` for documents and `frontend/editor/dist/chat.html`
+for the Matrix chat; if the bundles are missing it falls back to static build-instruction pages.
+`cppwiki_app` does not build the bundles by default — pass
+`-DCPPWIKI_BUILD_EDITOR_BUNDLE_WITH_APP=ON` (or build the `editor_bundle` CMake target directly) to wire them in.
 
 ## Tests
 
