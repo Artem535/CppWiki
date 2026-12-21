@@ -37,6 +37,7 @@ class MailView final : public QWidget {
   void SaveOutboxIcs();
   void DeleteOutbox();
   void SendQueuedInvitations();
+  void SyncEwsCalendar();
   [[nodiscard]] auto SelectedEvent() const -> const EventEntry*;
   [[nodiscard]] auto SelectedOutbox() const -> const cppwiki::mail::MailOutboxEntry*;
   [[nodiscard]] auto OutboxPath() const -> std::filesystem::path;

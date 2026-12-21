@@ -4,8 +4,9 @@
 :toclevels: 3
 
 *Status:* Implemented as the first W5 specialist-domain slice (issue #283, follow-up to the W5
-decision in #254). It is local-only: external calendar sync, mail invitations and EWS are
-explicitly later slices.
+decision in #254). The calendar domain itself is local-only; one-way Exchange calendar import is
+provided separately by the Mail plugin's EWS slice (#302), and other external sync providers
+remain later slices.
 
 == What it does
 
@@ -23,8 +24,9 @@ makes the Sessio local calendar domain usable inside CppWiki:
 * calendar and contact documents are normal workspace documents (not a private plugin database),
   so backup, trash, sync and search see the same data as the rest of CppWiki.
 
-The first slice does not include external calendar sync (CalDAV/Google/Yandex/EWS), mail or
-invitations, pricing/payment status, online-meeting links, quick free-slot finding, overlap
+This local slice itself does not include external calendar sync (CalDAV/Google/Yandex); the
+Mail plugin provides one-way EWS import (#302). It also does not include mail or invitations,
+pricing/payment status, online-meeting links, quick free-slot finding, overlap
 prevention, or the Sessio My Day and day-timeline views. Those are follow-up slices. Recurrence is
 expanded on the stored local wall-clock; the event timezone field is carried for future external
 sync and does not yet shift occurrences across DST.
@@ -171,5 +173,5 @@ open.
 The full Sessio client/timeline migration decision remains tracked by #254. This slice implements
 the calendar + clients/colleagues/groups part of that direction and leaves external sync and mail
 to later slices. The provider-neutral invitation/outbox core landed separately in
-xref:architecture/Mail_Plugin.adoc[Mail Plugin Core] (issue #295); the on-prem EWS transport is
-the next mail slice.
+xref:architecture/Mail_Plugin.adoc[Mail Plugin Core] (issue #295); the on-prem EWS invitation
+transport (#300) and one-way Exchange calendar sync (#302) followed in the Mail plugin.

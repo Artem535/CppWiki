@@ -56,6 +56,14 @@ void EnsureEwsInitialized() {
 
 }  // namespace
 
+auto EwsBasicLoginName(const EwsConfig& config) -> std::string {
+  if (config.domain.empty() || config.username.find('\\') != std::string::npos ||
+      config.username.find('@') != std::string::npos) {
+    return config.username;
+  }
+  return config.domain + "\\" + config.username;
+}
+
 auto ValidateEwsConfig(const EwsConfig& config, std::string* error) -> bool {
   const auto fail = [error](std::string message) {
     if (error != nullptr) {
@@ -100,7 +108,7 @@ auto SendEwsInvitation(const EwsConfig& config, const MailInvitation& invitation
     std::unique_ptr<ews::service> service;
     if (config.auth == "basic") {
       service = std::make_unique<ews::service>(
-          config.url, ews::basic_credentials(config.username, config.password));
+          config.url, ews::basic_credentials(EwsBasicLoginName(config), config.password));
     } else {
       service = std::make_unique<ews::service>(config.url, config.domain, config.username,
                                                config.password);

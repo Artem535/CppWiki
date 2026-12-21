@@ -1614,3 +1614,29 @@ target_link_libraries(cppwiki_ews_transport_tests
 )
 cppwiki_apply_common_options(cppwiki_ews_transport_tests)
 add_test(NAME cppwiki_ews_transport_tests COMMAND cppwiki_ews_transport_tests)
+
+add_executable(cppwiki_ews_calendar_sync_tests
+  mail/ews_calendar_sync_test.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.cc
+  ${CMAKE_SOURCE_DIR}/src/knowledge/knowledge_record.h
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/attachment.h
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.cc
+  ${CMAKE_SOURCE_DIR}/src/storage/file_document_repository.h
+  ${CMAKE_SOURCE_DIR}/src/storage/local_document_repository.h
+)
+target_include_directories(cppwiki_ews_calendar_sync_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_ews_calendar_sync_tests
+  PRIVATE
+    cppwiki_mail
+    cppwiki_calendar
+    cppwiki_document_access
+    cppwiki_document
+    cppwiki_plugins
+    Qt6::Core
+    Qt6::Network
+    spdlog::spdlog
+    reflectcpp::reflectcpp
+)
+cppwiki_apply_common_options(cppwiki_ews_calendar_sync_tests)
+add_test(NAME cppwiki_ews_calendar_sync_tests COMMAND cppwiki_ews_calendar_sync_tests)

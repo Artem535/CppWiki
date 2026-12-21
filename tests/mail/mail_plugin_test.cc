@@ -159,6 +159,8 @@ void TestMailViewShowsEventsAndOutbox() {
           "the mail view should list queued invitations");
   Require(view->findChild<QPushButton*>(QStringLiteral("mailSendQueued")) != nullptr,
           "the mail view should expose the EWS batch send action");
+  Require(view->findChild<QPushButton*>(QStringLiteral("mailSyncEwsCalendar")) != nullptr,
+          "the mail view should expose the Exchange calendar sync action");
   host.StopAll();
 }
 

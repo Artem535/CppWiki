@@ -3,8 +3,8 @@
 :toc:
 :toclevels: 3
 
-*Status:* Provider-neutral mail core (issue #295) and the on-prem EWS invitation transport
-(issue #300) are implemented. Exchange calendar sync is the next slice.
+*Status:* Provider-neutral mail core (issue #295), the on-prem EWS invitation transport
+(issue #300) and one-way Exchange calendar sync (issue #302) are implemented.
 
 == Purpose
 
@@ -14,8 +14,8 @@ neutral: the same invitation can be sent through the old on-prem EWS deployment,
 transport, or attached manually.
 
 The target Exchange environment is an old on-prem EWS deployment (Basic/NTLM). Invitations are
-sent through the ready-made `ews-cpp` component (Apache-2.0); `libical` (MPL-2.0, available
-through vcpkg) builds the iCalendar layer.
+sent and the default Exchange calendar folder is imported through the ready-made `ews-cpp`
+component (Apache-2.0); `libical` (MPL-2.0, available through vcpkg) builds the iCalendar layer.
 
 == Components
 
@@ -34,19 +34,25 @@ attendee emails; convert recurrence to RRULE/EXDATE.
 |EWS invitation send through `ews-cpp`: HTTP(S) URL and host allowlist, NTLM/Basic auth, create a
 draft message, attach `invitation.ics`, send it, update outbox statuses.
 
+|`src/mail/ews_calendar_sync.*` |`cppwiki_mail`
+|One-way Exchange calendar sync: `SyncFolderItems` cursor, `GetItem`, mapping to `calendarEvent`,
+local conflict/deletion policy and `plugin-data/ews_calendar_state.json`.
+
 |`src/plugins/mail/` |`cppwiki_plugin_mail`
 |Tier A `cppwiki.mail` view plugin: native Mail rail mode, event list, invitation preview,
-copy/save/queue actions, outbox list and EWS batch send.
+copy/save/queue actions, outbox list, EWS batch send and Exchange calendar sync.
 
 |`Settings -> Mail` |desktop
-|Organizer name/email and EWS URL/domain/username/auth; EWS password in the OS keychain.
+|Organizer name/email, EWS URL/domain/username/auth, EWS password in the OS keychain, and the
+calendar workspace id used for imported events.
 |===
 
 `ews-cpp` is fetched at configure time (pinned commit) as the `cppwiki_ews` interface target. It is
 header-only and uses libcurl, which is already in the project's vcpkg manifest.
 
 The base plugin manifest grants document read for `calendarEvent`, `clientProfile`,
-`colleagueProfile` and `colleagueGroup`, plus `plugin-data` storage. When an EWS URL host is
+`colleagueProfile` and `colleagueGroup`, plus `calendarEvent` write and `plugin-data` storage.
+When an EWS URL host is
 configured at application startup, registration adds `network: [host]` and
 `credentials: ["ews-password"]` to the manifest:
 
@@ -60,7 +66,8 @@ configured at application startup, registration adds `network: [host]` and
   ],
   "permissions": {
     "documents": {
-      "read": ["calendarEvent", "clientProfile", "colleagueProfile", "colleagueGroup"]
+      "read": ["calendarEvent", "clientProfile", "colleagueProfile", "colleagueGroup"],
+      "write": ["calendarEvent"]
     },
     "filesystem": ["plugin-data"],
     "network": ["exchange.example.com"],
@@ -136,6 +143,8 @@ events and contact documents, lists calendar events and queued invitations, and 
 * **Delete** — removes a queued invitation from the local outbox.
 * **Send queued via EWS** — validates the EWS URL/host allowlist and credentials, sends every
   non-`sent` invitation, updates the outbox statuses and shows sent/failed counts.
+* **Sync Exchange calendar** — runs a one-way sync of the default Exchange calendar folder into the
+  configured local calendar workspace and shows imported/updated/removed/skipped/conflict counts.
 * **Refresh** — rereads events/contacts and the outbox.
 
 The shell exposes the native view through `UiRegistry::Activate` and
@@ -150,7 +159,9 @@ missing username/password or an unknown auth mode before any network request. `S
 then:
 
 * creates an `ews::service` for the configured URL with `basic_credentials` or NTLM
-  (domain/username/password);
+  (domain/username/password). For Basic auth the configured domain is prepended to the username
+  (`DOMAIN\username`) when the username does not already contain `\` or `@`; NTLM passes the
+  domain separately;
 * creates a message with the invitation subject/body and all outbox recipients;
 * saves it as a draft, attaches `invitation.ics` as `text/calendar; method=REQUEST; charset=UTF-8`
   (base64 content via `ews::attachment::from_base64`), then calls `send_item`;
@@ -162,11 +173,45 @@ entry to `sent`/`error`, and reports sent/failed counts. Configuration/outbox er
 entries. The authenticated Exchange account is the sender; the organizer identity in the ICS comes
 from `Settings -> Mail`.
 
-The Exchange calendar sync (import/update/delete with change-key cursor and the calendar's
-conservative deletion/conflict policy) is the next slice. EWS message sending deliberately uses the
-libical `.ics` attachment rather than mapping CppWiki recurrence to Exchange `CalendarItem`
-recurrence, so recurring invitations are complete on the first send. The current Mail view batch
-send runs synchronously on the UI thread; moving it to a worker with progress is a follow-up.
+EWS message sending deliberately uses the libical `.ics` attachment rather than mapping CppWiki
+recurrence to Exchange `CalendarItem` recurrence, so recurring invitations are complete on the
+first send. The current Mail view batch send runs synchronously on the UI thread; moving it to a
+worker with progress is a follow-up.
+
+== Exchange calendar sync
+
+`SyncEwsCalendar` is one-way (Exchange → CppWiki) and operates on the default calendar folder. It
+uses `ews::sync_folder_items` with the persisted sync state, loops until
+`IncludesLastItemInRange`, then fetches the changed items with `get_calendar_items` using the
+all-properties shape and a plain-text body. The fetched `CalendarItem` values are mapped to
+`calendarEvent` documents:
+
+* subject → title (empty subject becomes `Exchange event`); plain-text body → description;
+  `Sensitivity` normal → work, personal/private/confidential → personal;
+* start/end are converted to local wall-clock `yyyy-MM-ddTHH:mm:ss` and the system timezone is
+  stored; `IsAllDayEvent` → `all_day`;
+* daily, weekly, absolute monthly and absolute yearly patterns map to the local recurrence model,
+  including weekly weekdays, end-date/no-end/numbered ranges (numbered ranges calculate the final
+  occurrence date) and deleted occurrences as exclusions;
+* required and optional attendees are matched case-insensitively by email to existing clients
+  (preferred) and colleagues; unknown attendees are skipped, and no contact documents are created;
+* relative monthly/yearly patterns, exception/occurrence calendar items, and modified occurrences
+  are skipped/reported rather than approximated.
+
+Remote deletions are matched through the state's Exchange-id → local-id map and soft-delete the
+local event with `DocumentAccess::Trash`; local edits remain recoverable in the trash. For remote
+updates, the state stores the last written local content version: if the local event changed since
+then, the update is skipped and counted as a conflict. If the local event was deleted/trashed while
+the remote item still exists, the update does not recreate it. A failed `GetItem` fetch returns an
+error without advancing the cursor or saving the new state. The state file is
+`plugin-data/ews_calendar_state.json` and is written atomically after the complete sync.
+
+Imported events use deterministic local ids (`ews-<sha256 prefix>`) so the state can be rebuilt for
+new items, and the state map is the source of truth for updates/deletions. The default calendar
+workspace is configurable in `Settings -> Mail`; it should match the workspace selected in
+`Settings -> Calendar`. The current sync is manual and synchronous on the UI thread; periodic
+background sync, bidirectional updates, meeting responses, shared calendars and exception
+occurrences are follow-ups.
 
 == Tests and verification
 
@@ -178,4 +223,7 @@ send runs synchronously on the UI thread; moving it to a worker with progress is
 * `cppwiki_ews_transport_tests` — config/host validation and an in-process local EWS SOAP stub:
   CreateItem/CreateAttachment/SendItem, subject/recipient/ICS attachment checks, and outbox status
   becoming `sent`.
-* These tests are part of the full CTest matrix; final counts are recorded in issue #300 / the MR.
+* `cppwiki_ews_calendar_sync_tests` — local EWS SOAP stub sync: create/update/soft-delete,
+  conflict/local-deletion behavior, failed `GetItem` not advancing the cursor, and weekly
+  recurrence mapping.
+* These tests are part of the full CTest matrix; final counts are recorded in the issues and MRs.

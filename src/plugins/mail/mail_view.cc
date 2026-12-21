@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "document/calendar_entities_schema.h"
+#include "mail/ews_calendar_sync.h"
 #include "mail/ews_transport.h"
 #include "mail/mail_invitation.h"
 #include "plugins/mail/mail_dialogs.h"
@@ -74,8 +75,8 @@ void MailView::BuildUi() {
   root->addWidget(title);
   auto* hint =
       new QLabel(QStringLiteral("Invitations are generated as iCalendar files and queued locally. "
-                                "EWS on-prem transport sends the queued invitations when "
-                                "configured in Settings -> Mail."),
+                                "EWS on-prem transport sends queued invitations and imports the "
+                                "default Exchange calendar when configured in Settings -> Mail."),
                  this);
   hint->setWordWrap(true);
   root->addWidget(hint);
@@ -122,9 +123,15 @@ void MailView::BuildUi() {
   outbox_panel->addLayout(outbox_buttons);
   panels->addLayout(outbox_panel, 1);
 
+  auto* actions = new QHBoxLayout();
   auto* refresh_button = new QPushButton(QStringLiteral("Refresh"), this);
   refresh_button->setObjectName(QStringLiteral("mailRefresh"));
-  root->addWidget(refresh_button, 0, Qt::AlignLeft);
+  auto* sync_button = new QPushButton(QStringLiteral("Sync Exchange calendar"), this);
+  sync_button->setObjectName(QStringLiteral("mailSyncEwsCalendar"));
+  actions->addWidget(refresh_button);
+  actions->addWidget(sync_button);
+  actions->addStretch(1);
+  root->addLayout(actions);
   status_label_ = new QLabel(this);
   status_label_->setObjectName(QStringLiteral("mailStatus"));
   status_label_->setWordWrap(true);
@@ -137,6 +144,7 @@ void MailView::BuildUi() {
   connect(delete_button, &QPushButton::clicked, this, [this] { DeleteOutbox(); });
   connect(send_button, &QPushButton::clicked, this, [this] { SendQueuedInvitations(); });
   connect(refresh_button, &QPushButton::clicked, this, [this] { Reload(); });
+  connect(sync_button, &QPushButton::clicked, this, [this] { SyncEwsCalendar(); });
   connect(event_list_, &QListWidget::itemDoubleClicked, this,
           [this](QListWidgetItem*) { CreateInvitation(); });
   connect(outbox_list_, &QListWidget::itemDoubleClicked, this,
@@ -332,6 +340,38 @@ void MailView::SendQueuedInvitations() {
     status_label_->setText(
         QStringLiteral("EWS send finished: %1 sent, %2 failed.").arg(sent).arg(failed));
   }
+}
+
+void MailView::SyncEwsCalendar() {
+  cppwiki::mail::EwsConfig ews;
+  ews.url = context_.Settings().Get("ews_url").value_or(std::string());
+  ews.domain = context_.Settings().Get("ews_domain").value_or(std::string());
+  ews.username = context_.Settings().Get("ews_username").value_or(std::string());
+  ews.auth = context_.Settings().Get("ews_auth").value_or(std::string("ntlm"));
+  ews.password = context_.Credentials().Acquire("ews-password").value_or(std::string());
+  ews.allowed_hosts = ews_allowed_hosts_;
+
+  const auto root = context_.Storage().Root();
+  cppwiki::mail::EwsCalendarSyncConfig config;
+  config.ews = ews;
+  config.workspace_id =
+      context_.Settings().Get("calendar_workspace_id").value_or(std::string("default"));
+  config.state_path = root.empty() ? std::filesystem::path() : root / "ews_calendar_state.json";
+  std::string error;
+  const auto result = cppwiki::mail::SyncEwsCalendar(config, context_.Documents(), &error);
+  if (!result) {
+    ShowError(error);
+    return;
+  }
+  Reload();
+  status_label_->setText(
+      QStringLiteral("Exchange sync: %1 imported, %2 updated, %3 removed, %4 skipped, "
+                     "%5 conflict(s).")
+          .arg(result->imported)
+          .arg(result->updated)
+          .arg(result->removed)
+          .arg(result->skipped)
+          .arg(result->conflicts));
 }
 
 void MailView::DeleteOutbox() {

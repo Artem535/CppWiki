@@ -4,29 +4,11 @@
 
 #include <QEventLoop>
 #include <QString>
-#include <QTimer>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 
 namespace cppwiki::auth {
-namespace {
-
-constexpr int kKeychainTimeoutMs = 5000;
-
-auto RunJob(QKeychain::Job* job) -> void {
-  QEventLoop loop;
-  QTimer timeout;
-  timeout.setSingleShot(true);
-  QObject::connect(job, &QKeychain::Job::finished, &loop, &QEventLoop::quit);
-  QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
-  job->start();
-  timeout.start(kKeychainTimeoutMs);
-  loop.exec();
-}
-
-}  // namespace
 
 KeychainCredentials::KeychainCredentials(QString service_name)
     : service_name_(std::move(service_name)) {}
@@ -37,28 +19,52 @@ auto KeychainCredentials::StorageKey(std::string_view credential_id) const -> QS
 }
 
 auto KeychainCredentials::Acquire(std::string_view credential_id) -> std::optional<std::string> {
-  auto job = std::make_unique<QKeychain::ReadPasswordJob>(service_name_);
+  auto* job = new QKeychain::ReadPasswordJob(service_name_);
   job->setKey(StorageKey(credential_id));
-  RunJob(job.get());
-  if (job->error() != QKeychain::NoError) {
-    return std::nullopt;
-  }
-  return job->textData().toStdString();
+  // QKeychain jobs own and delete themselves after finished(). Read the result inside the
+  // finished callback, while the job is still alive, rather than touching the job pointer after
+  // the wait loop returns. A queued QKeychain JobExecutor callback may still be pending at that
+  // point; retaining no pointer avoids racing its destruction.
+  std::optional<std::string> result;
+  QEventLoop loop;
+  QObject::connect(job, &QKeychain::Job::finished, &loop, [&] {
+    if (job->error() == QKeychain::NoError) {
+      result = job->textData().toStdString();
+    }
+    loop.quit();
+  });
+  job->start();
+  loop.exec();
+  return result;
 }
 
 auto KeychainCredentials::Save(std::string_view credential_id, std::string_view secret) -> bool {
-  auto job = std::make_unique<QKeychain::WritePasswordJob>(service_name_);
+  auto* job = new QKeychain::WritePasswordJob(service_name_);
   job->setKey(StorageKey(credential_id));
   job->setTextData(QString::fromUtf8(secret.data(), static_cast<qsizetype>(secret.size())));
-  RunJob(job.get());
-  return job->error() == QKeychain::NoError;
+  bool success = false;
+  QEventLoop loop;
+  QObject::connect(job, &QKeychain::Job::finished, &loop, [&] {
+    success = job->error() == QKeychain::NoError;
+    loop.quit();
+  });
+  job->start();
+  loop.exec();
+  return success;
 }
 
 auto KeychainCredentials::Clear(std::string_view credential_id) -> bool {
-  auto job = std::make_unique<QKeychain::DeletePasswordJob>(service_name_);
+  auto* job = new QKeychain::DeletePasswordJob(service_name_);
   job->setKey(StorageKey(credential_id));
-  RunJob(job.get());
-  return job->error() == QKeychain::NoError || job->error() == QKeychain::EntryNotFound;
+  bool success = false;
+  QEventLoop loop;
+  QObject::connect(job, &QKeychain::Job::finished, &loop, [&] {
+    success = job->error() == QKeychain::NoError || job->error() == QKeychain::EntryNotFound;
+    loop.quit();
+  });
+  job->start();
+  loop.exec();
+  return success;
 }
 
 }  // namespace cppwiki::auth
