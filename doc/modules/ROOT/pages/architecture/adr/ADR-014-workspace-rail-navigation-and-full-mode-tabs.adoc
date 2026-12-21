@@ -36,8 +36,9 @@ area per mode.
 `MainWindow` gains a narrow icon rail on the left edge (visually similar to an IDE
 "activity bar"). Selecting a rail entry — *Documents*, *AI Chat*, *Code* — fully replaces
 the central content area: the document tree and `Page`/BlockNote editor are hidden
-entirely when *AI Chat* or *Code* is active, not kept visible alongside the new mode's
-content. Each mode owns the entire content area while active; there is no shared
+entirely when *AI Chat*, *Code*, *Calendar* or *Mail* is active, not kept visible alongside
+the new mode's content. Each mode owns the content area while active; only the app title and
+the Settings/Trash/auth-card sidebar footer remain shared chrome. There is no shared
 "documents + X" split view.
 
 *AI Chat* and *Code* both present their content as a chat-style list view: a list of past

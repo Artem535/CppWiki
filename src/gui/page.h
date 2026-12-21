@@ -49,6 +49,9 @@ class Page final : public QWidget, public IPage {
   auto Widget() -> QWidget* override;
   [[nodiscard]] auto SidebarWidget() const -> QWidget*;
   [[nodiscard]] auto ContentWidget() const -> QWidget*;
+  // The sidebar's title and Settings/Trash/auth footer stay visible in every rail mode (they are
+  // shared shell chrome), while the Documents tree is only shown while Documents mode is active.
+  void SetDocumentTreeVisible(bool visible);
   void ToggleEditMode();
   void SetEditModeEnabled(bool enabled);
 
@@ -91,6 +94,9 @@ class Page final : public QWidget, public IPage {
 
  signals:
   void settingsRequested();
+  // The shared document sidebar is visible in every rail mode. Selecting a tree item while
+  // another mode is active must bring the Documents page (the selected document) forward.
+  void documentsModeRequested();
   void documentStatusChanged(const QString& message, bool is_error);
   void collaborationStatusChanged(const QString& summary, const QString& details, bool is_warning);
   void editModeStateChanged(const QString& label, bool checked, bool enabled);
@@ -188,6 +194,7 @@ class Page final : public QWidget, public IPage {
 
   const AppContext& context_;
   QWidget* page_panel_ = nullptr;
+  QWidget* sidebar_tree_container_ = nullptr;
   gui::DocumentTreeView* workspace_tree_view_ = nullptr;
   std::unique_ptr<gui::DocumentTreeModel> workspace_tree_model_;
   QWidget* content_widget_ = nullptr;
