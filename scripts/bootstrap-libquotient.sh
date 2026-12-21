@@ -8,6 +8,7 @@ build_root=${BUILD_ROOT:-"$repo_root/.deps/matrix-deps-build"}
 qt_prefix=${QT_PREFIX:-}
 extra_cmake_prefix_path=${EXTRA_CMAKE_PREFIX_PATH:-}
 jobs=${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}
+quotient_shared=ON
 
 if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* || "$(uname -s)" == CYGWIN* ]]; then
   # Native CMake/MSVC tools expect Windows-style drive paths; Git Bash provides cygpath.
@@ -19,6 +20,9 @@ if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* || "$(uname -s)" == CYGW
   if [[ -n "$extra_cmake_prefix_path" ]]; then
     extra_cmake_prefix_path=$(cygpath -m "$extra_cmake_prefix_path")
   fi
+  # libQuotient's Windows shared build is not supported upstream; its Windows CI and
+  # README use static linking. Shared works on Linux/macOS.
+  quotient_shared=OFF
 fi
 
 ecm_version=${ECM_VERSION:-v6.32.0}
@@ -42,6 +46,9 @@ System prerequisites: CMake, Ninja, git, a C++23 compiler, Rust (cargo/rustc),
 pkg-config, SQLite3 and OpenSSL development packages, and Qt 6.8+ with Core,
 Gui, Network, Sql, Test and Qml. Qt 6.10+ additionally needs the Qt Core private
 headers (Qt6CorePrivate).
+
+libQuotient is built shared on Linux/macOS and static on Windows (its Windows
+shared-library build is not supported upstream).
 
 Environment:
   PREFIX       install prefix (default: <repo>/.deps/quotient-deps/usr)
@@ -107,7 +114,7 @@ if [[ -n "$extra_cmake_prefix_path" ]]; then
 fi
 
 marker="$prefix/.matrix-deps-version"
-marker_content="ecm=$ecm_version;corrosion=$corrosion_version;qtkeychain=$qtkeychain_version;libquotient=$quotient_version;qt=$qt_version;qt_prefix=${qt_prefix:-system};deps_prefix=${extra_cmake_prefix_path:-system}"
+marker_content="ecm=$ecm_version;corrosion=$corrosion_version;qtkeychain=$qtkeychain_version;libquotient=$quotient_version;quotient_shared=$quotient_shared;qt=$qt_version;qt_prefix=${qt_prefix:-system};deps_prefix=${extra_cmake_prefix_path:-system}"
 
 mkdir -p "$prefix" "$build_root"
 
@@ -205,7 +212,7 @@ quotient_src="$src_root/libQuotient"
 quotient_build="$build_root/libQuotient"
 fetch_dependency "$quotient_src" "$quotient_repo" "$quotient_version"
 build_component "libQuotient" "$quotient_src" "$quotient_build" \
-  -DBUILD_SHARED_LIBS=ON
+  -DBUILD_SHARED_LIBS="$quotient_shared"
 
 printf '%s\n' "$marker_content" > "$marker"
 echo

@@ -425,15 +425,6 @@ jobs:
         shell: pwsh
         run: cmake --install build/release --config Release --prefix "${{ github.workspace }}\stage"
 
-      - name: Verify libQuotient is staged
-        shell: pwsh
-        run: |
-          $dlls = @(Get-ChildItem "${{ github.workspace }}\stage\bin" -Filter '*Quotient*.dll' -ErrorAction SilentlyContinue)
-          if ($dlls.Count -eq 0) {
-            throw "libQuotient DLL was not installed into stage\bin"
-          }
-          $dlls | ForEach-Object { Write-Host "Found: $($_.Name)" }
-
       - name: Deploy Qt runtime (windeployqt)
         shell: pwsh
         run: |
@@ -442,18 +433,6 @@ jobs:
             --compiler-runtime `
             --no-translations `
             "${{ github.workspace }}\stage\bin\cppwiki.exe"
-
-      - name: Bundle libQuotient QtKeychain dependency
-        shell: pwsh
-        run: |
-          $qtkeychain = Get-ChildItem "${{ github.workspace }}\.deps\quotient-deps\usr" `
-            -Recurse -Filter '*keychain*.dll' -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-          if (-not $qtkeychain) {
-            throw "Bootstrap QtKeychain DLL was not found"
-          }
-          Copy-Item $qtkeychain.FullName "${{ github.workspace }}\stage\bin" -Force
-          Write-Host "Bundled $($qtkeychain.Name)"
 
       - name: Install Inno Setup
         shell: pwsh

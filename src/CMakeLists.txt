@@ -477,11 +477,11 @@ else ()
     )
 endif ()
 
-# libQuotient is an imported shared library from the Matrix dependency prefix. Co-locate
-# its runtime with the executable like kdchart/qt6keychain, so macdeployqt and the Windows
-# installer carry it; on Linux linuxdeploy would otherwise have to collect it from the
-# bootstrap prefix outside the AppDir.
-if (TARGET QuotientQt6)
+# libQuotient is an imported shared library on Linux/macOS and static on Windows. On the
+# shared platforms co-locate its runtime with the executable like kdchart/qt6keychain, so
+# macdeployqt carries it and linuxdeploy finds it inside the AppDir. Windows links the
+# static libQuotient into the app, so there is no runtime file to install there.
+if (TARGET QuotientQt6 AND NOT WIN32)
     if (APPLE)
         install(FILES "$<TARGET_FILE:QuotientQt6>"
                 DESTINATION cppwiki.app/Contents/MacOS
