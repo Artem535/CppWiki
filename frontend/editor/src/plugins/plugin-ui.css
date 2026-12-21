@@ -561,6 +561,20 @@ textarea {
   text-transform: uppercase;
 }
 
+.calendar-schedule {
+  height: 620px;
+  min-height: 420px;
+}
+
+.calendar-schedule .sx-react-calendar-wrapper {
+  width: 100%;
+  height: 100%;
+}
+
+.calendar-schedule .sx__calendar-header {
+  display: none;
+}
+
 .calendar-day {
   min-height: 108px;
   display: flex;

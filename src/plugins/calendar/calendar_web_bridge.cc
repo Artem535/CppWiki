@@ -238,6 +238,7 @@ auto CalendarWebBridge::getState() -> QString {
   if (!error.empty()) {
     root.insert(QStringLiteral("error"), QStr(error));
   }
+  root.insert(QStringLiteral("timezone"), QString::fromUtf8(QTimeZone::systemTimeZoneId()));
   root.insert(QStringLiteral("month"), current_month_.toString(QStringLiteral("yyyy-MM")));
   root.insert(QStringLiteral("monthLabel"), current_month_.toString(QStringLiteral("MMMM yyyy")));
   root.insert(QStringLiteral("today"), QDate::currentDate().toString(Qt::ISODate));
