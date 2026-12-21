@@ -511,16 +511,28 @@ endif ()
 # if(TARGET ...) since fmt::fmt/yyjson::yyjson only exist because spdlog/reflectcpp's own configs
 # pull them in transitively (find_dependency()) -- not from an explicit find_package() here.
 # libQuotient additionally pulls OpenSSL and SQLite runtime DLLs on Windows.
+# OpenSSL::SSL/OpenSSL::Crypto come from CMake's FindOpenSSL as UNKNOWN IMPORTED targets that
+# point at the import libraries (.lib), not the DLLs, so install(IMPORTED_RUNTIME_ARTIFACTS)
+# rejects them ("not an executable, library, or module"). Copy the OpenSSL runtime DLLs from
+# the vcpkg bin directory explicitly instead.
 if (WIN32)
     find_package(unofficial-sqlite3 CONFIG QUIET)
     foreach (cppwiki_vcpkg_dll_target IN ITEMS spdlog::spdlog fmt::fmt yyjson::yyjson
-            OpenSSL::SSL OpenSSL::Crypto unofficial::sqlite3::sqlite3)
+            unofficial::sqlite3::sqlite3)
         if (TARGET ${cppwiki_vcpkg_dll_target})
             install(IMPORTED_RUNTIME_ARTIFACTS ${cppwiki_vcpkg_dll_target}
                     RUNTIME DESTINATION bin
             )
         endif ()
     endforeach ()
+
+    file(GLOB cppwiki_openssl_runtime_dlls
+            "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/libcrypto-*.dll"
+            "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/libssl-*.dll"
+    )
+    if (cppwiki_openssl_runtime_dlls)
+        install(FILES ${cppwiki_openssl_runtime_dlls} DESTINATION bin)
+    endif ()
 endif ()
 
 if (CPPWIKI_ENABLE_CBLITE_STORAGE)
