@@ -28,8 +28,12 @@ class MailWebBridge final : public QObject {
   Q_INVOKABLE QString deleteOutbox(const QString& entry_id);
   Q_INVOKABLE QString copyText(const QString& text);
   Q_INVOKABLE QString saveText(const QString& text, const QString& default_file_name);
-  Q_INVOKABLE QString sendQueued();
-  Q_INVOKABLE QString syncCalendar();
+  Q_INVOKABLE void sendQueued(const QString& request_id);
+  Q_INVOKABLE void syncCalendar(const QString& request_id);
+
+ signals:
+  // Long-running EWS work runs on the thread pool; the page receives one result when it finishes.
+  void operationFinished(const QString& request_id, const QString& result_json);
 
  private:
   IDocumentAccess& documents_;

@@ -44,11 +44,51 @@ button {
 }
 
 .plugin-root {
+  position: relative;
   height: 100%;
   overflow-y: auto;
   background: var(--app-bg);
   color: var(--app-text);
   padding: 26px 30px 40px;
+}
+
+.plugin-busy-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 18, 26, 0.62);
+  backdrop-filter: blur(1px);
+}
+
+.plugin-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+  color: var(--app-text);
+  font-size: 13px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
+}
+
+.plugin-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  border-top-color: var(--app-accent-strong);
+  border-radius: 50%;
+  animation: plugin-spin 0.8s linear infinite;
+}
+
+@keyframes plugin-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .plugin-header {

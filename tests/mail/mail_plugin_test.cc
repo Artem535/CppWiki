@@ -1,10 +1,12 @@
 #include "plugins/mail/mail_plugin.h"
 
 #include <QApplication>
+#include <QEventLoop>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
+#include <QTimer>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -185,6 +187,38 @@ void TestMailWebBridgeReadsStateAndBuildsInvitations() {
           "the deleted invitation should leave the outbox");
 }
 
+void TestAsyncMailOperationCompletesThroughTheSignal() {
+  const auto repository = MakeRepository("cppwiki-mail-async-bridge-test");
+  storage::RepositoryDocumentAccess access(repository);
+  const auto data_root = std::filesystem::temp_directory_path() / "cppwiki-mail-async-data";
+  std::filesystem::remove_all(data_root);
+  std::filesystem::create_directories(data_root);
+  TestSettings settings;
+  TestStorage storage(data_root);
+  TestCredentials credentials;
+  gui_mail::MailWebBridge bridge(access, settings, storage, credentials, {});
+
+  QString received_request;
+  QString received_result;
+  QEventLoop loop;
+  QObject::connect(&bridge, &gui_mail::MailWebBridge::operationFinished, &loop,
+                   [&](const QString& request_id, const QString& result_json) {
+                     received_request = request_id;
+                     received_result = result_json;
+                     loop.quit();
+                   });
+  QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+  bridge.syncCalendar(QStringLiteral("sync-request"));
+  loop.exec();
+
+  Require(received_request == QStringLiteral("sync-request"),
+          "the async sync should report its request id when it completes");
+  const auto result = ParseObject(received_result);
+  Require(!result.value(QStringLiteral("ok")).toBool() &&
+              result.value(QStringLiteral("error")).toString().contains(QStringLiteral("EWS URL")),
+          "an unconfigured async sync should complete with a readable error");
+}
+
 void TestMailPluginRegistersAndStarts() {
   const auto repository = MakeRepository("cppwiki-mail-plugin-register-test");
   storage::RepositoryDocumentAccess access(repository);
@@ -207,6 +241,7 @@ int main(int argc, char** argv) {
   QApplication application(argc, argv);
   TestManifestIncludesConfiguredEwsHostAndCredential();
   TestMailWebBridgeReadsStateAndBuildsInvitations();
+  TestAsyncMailOperationCompletesThroughTheSignal();
   TestMailPluginRegistersAndStarts();
   std::cout << "mail plugin tests passed\n";
   return EXIT_SUCCESS;
