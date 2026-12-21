@@ -31,6 +31,17 @@ class MailWebBridge final : public QObject {
   Q_INVOKABLE void sendQueued(const QString& request_id);
   Q_INVOKABLE void syncCalendar(const QString& request_id);
 
+  // Mailbox operations. They all run on the thread pool and report through operationFinished;
+  // the React page matches the returned request id and shows a loading overlay meanwhile.
+  Q_INVOKABLE void listMessages(const QString& folder, int offset, int limit,
+                                const QString& request_id);
+  Q_INVOKABLE void getMessage(const QString& message_id, const QString& request_id);
+  Q_INVOKABLE void sendMessage(const QString& payload_json, const QString& request_id);
+  Q_INVOKABLE void deleteMessage(const QString& message_id, const QString& request_id);
+  Q_INVOKABLE void saveAttachment(const QString& attachment_id, const QString& file_name,
+                                  const QString& request_id);
+  Q_INVOKABLE QString openExternal(const QString& url);
+
  signals:
   // Long-running EWS work runs on the thread pool; the page receives one result when it finishes.
   void operationFinished(const QString& request_id, const QString& result_json);

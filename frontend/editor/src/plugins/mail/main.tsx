@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Modal } from "../modal";
 import { getWebChannelObject, parseJson } from "../webChannel";
+import { MailboxPanel } from "./mailbox";
 import "../plugin-ui.css";
 
 type MailEvent = {
@@ -76,6 +77,12 @@ type MailBridge = {
   saveText(text: string, defaultFileName: string, callback: (json: string) => void): void;
   sendQueued(requestId: string): void;
   syncCalendar(requestId: string): void;
+  listMessages(folder: string, offset: number, limit: number, requestId: string): void;
+  getMessage(messageId: string, requestId: string): void;
+  sendMessage(payloadJson: string, requestId: string): void;
+  deleteMessage(messageId: string, requestId: string): void;
+  saveAttachment(attachmentId: string, fileName: string, requestId: string): void;
+  openExternal(url: string, callback: (json: string) => void): void;
   operationFinished: {
     connect(callback: (requestId: string, resultJson: string) => void): void;
     disconnect(callback: (requestId: string, resultJson: string) => void): void;
@@ -133,6 +140,7 @@ function statusClass(status: string): string {
 function MailPage() {
   const [bridge, setBridge] = useState<MailBridge | null>(null);
   const [state, setState] = useState<MailState | null>(null);
+  const [view, setView] = useState<"mailbox" | "invitations">("mailbox");
   const [banner, setBanner] = useState<Banner | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
@@ -413,36 +421,75 @@ function MailPage() {
   }
 
   return (
-    <div className="plugin-root">
+    <div className="plugin-root mail-page">
       <header className="plugin-header">
         <div>
           <h1>Mail</h1>
           <p>
-            Calendar invitations and the local outbox. Exchange actions use the EWS credentials from
-            Settings → Mail.
+            Exchange mailbox, calendar invitations and the local invitation outbox. EWS actions use
+            the credentials from Settings → Mail.
           </p>
         </div>
-        <div className="plugin-header-actions">
-          <button className="btn" type="button" disabled={busy !== null} onClick={() => void syncCalendar()}>
-            {busy === "Importing Exchange calendar" ? "Syncing…" : "Sync Exchange calendar"}
-          </button>
-          <button className="btn" type="button" disabled={busy !== null} onClick={() => void sendQueued()}>
-            {busy === "Sending queued invitations" ? "Sending…" : "Send queued via EWS"}
-          </button>
-          <button
-            className="btn btn-ghost"
-            type="button"
-            disabled={busy !== null}
-            onClick={() => void load()}
-          >
-            Refresh
-          </button>
-        </div>
+        {view === "invitations" ? (
+          <div className="plugin-header-actions">
+            <button
+              className="btn"
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void syncCalendar()}
+            >
+              {busy === "Importing Exchange calendar" ? "Syncing…" : "Sync Exchange calendar"}
+            </button>
+            <button
+              className="btn"
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void sendQueued()}
+            >
+              {busy === "Sending queued invitations" ? "Sending…" : "Send queued via EWS"}
+            </button>
+            <button
+              className="btn btn-ghost"
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void load()}
+            >
+              Refresh
+            </button>
+          </div>
+        ) : null}
       </header>
 
-      {banner ? <div className={`plugin-banner plugin-banner-${banner.kind}`}>{banner.text}</div> : null}
+      <div className="plugin-tabs" role="tablist" aria-label="Mail sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "mailbox"}
+          className={`plugin-tab${view === "mailbox" ? " selected" : ""}`}
+          onClick={() => setView("mailbox")}
+        >
+          Mailbox
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "invitations"}
+          className={`plugin-tab${view === "invitations" ? " selected" : ""}`}
+          onClick={() => setView("invitations")}
+        >
+          Invitations & outbox
+        </button>
+      </div>
 
-      <div className="plugin-grid">
+      {view === "mailbox" ? (
+        <MailboxPanel bridge={bridge} />
+      ) : (
+        <>
+          {banner ? (
+            <div className={`plugin-banner plugin-banner-${banner.kind}`}>{banner.text}</div>
+          ) : null}
+
+          <div className="plugin-grid">
         <section className="panel">
           <div className="panel-head">
             <h2>Calendar events</h2>
@@ -624,31 +671,37 @@ function MailPage() {
         </Modal>
       ) : null}
 
-      {deleteTarget ? (
-        <Modal
-          title="Delete invitation"
-          onClose={() => setDeleteTarget(null)}
-          footer={
-            <>
-              <button className="btn btn-ghost" type="button" onClick={() => setDeleteTarget(null)}>
-                Cancel
-              </button>
-              <button
-                className="btn btn-danger"
-                type="button"
-                disabled={busy !== null}
-                onClick={() => void confirmDeleteOutbox()}
-              >
-                Delete
-              </button>
-            </>
-          }
-        >
-          <p className="modal-body-text">
-            Remove “{deleteTarget.subject || "this invitation"}” from the local outbox?
-          </p>
-        </Modal>
-      ) : null}
+          {deleteTarget ? (
+            <Modal
+              title="Delete invitation"
+              onClose={() => setDeleteTarget(null)}
+              footer={
+                <>
+                  <button
+                    className="btn btn-ghost"
+                    type="button"
+                    onClick={() => setDeleteTarget(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="btn btn-danger"
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void confirmDeleteOutbox()}
+                  >
+                    Delete
+                  </button>
+                </>
+              }
+            >
+              <p className="modal-body-text">
+                Remove “{deleteTarget.subject || "this invitation"}” from the local outbox?
+              </p>
+            </Modal>
+          ) : null}
+        </>
+      )}
 
       {busy ? (
         <div className="plugin-busy-overlay" role="status" aria-live="polite" aria-busy="true">

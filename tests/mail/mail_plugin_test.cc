@@ -219,6 +219,73 @@ void TestAsyncMailOperationCompletesThroughTheSignal() {
           "an unconfigured async sync should complete with a readable error");
 }
 
+void TestAsyncMailboxListCompletesThroughTheSignal() {
+  const auto repository = MakeRepository("cppwiki-mail-mailbox-bridge-test");
+  storage::RepositoryDocumentAccess access(repository);
+  const auto data_root = std::filesystem::temp_directory_path() / "cppwiki-mail-mailbox-data";
+  std::filesystem::remove_all(data_root);
+  std::filesystem::create_directories(data_root);
+  TestSettings settings;
+  TestStorage storage(data_root);
+  TestCredentials credentials;
+  gui_mail::MailWebBridge bridge(access, settings, storage, credentials, {});
+
+  QString received_request;
+  QString received_result;
+  QEventLoop loop;
+  QObject::connect(&bridge, &gui_mail::MailWebBridge::operationFinished, &loop,
+                   [&](const QString& request_id, const QString& result_json) {
+                     received_request = request_id;
+                     received_result = result_json;
+                     loop.quit();
+                   });
+  QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+  bridge.listMessages(QStringLiteral("inbox"), 0, 30, QStringLiteral("mailbox-list"));
+  loop.exec();
+
+  Require(received_request == QStringLiteral("mailbox-list"),
+          "the async mailbox list should report its request id when it completes");
+  const auto result = ParseObject(received_result);
+  Require(!result.value(QStringLiteral("ok")).toBool() &&
+              result.value(QStringLiteral("error")).toString().contains(QStringLiteral("EWS URL")),
+          "an unconfigured mailbox list should complete with a readable error");
+}
+
+void TestAsyncMailboxSendValidatesRecipients() {
+  const auto repository = MakeRepository("cppwiki-mail-send-bridge-test");
+  storage::RepositoryDocumentAccess access(repository);
+  const auto data_root = std::filesystem::temp_directory_path() / "cppwiki-mail-send-data";
+  std::filesystem::remove_all(data_root);
+  std::filesystem::create_directories(data_root);
+  TestSettings settings;
+  TestStorage storage(data_root);
+  TestCredentials credentials;
+  gui_mail::MailWebBridge bridge(access, settings, storage, credentials, {});
+
+  QString received_request;
+  QString received_result;
+  QEventLoop loop;
+  QObject::connect(&bridge, &gui_mail::MailWebBridge::operationFinished, &loop,
+                   [&](const QString& request_id, const QString& result_json) {
+                     received_request = request_id;
+                     received_result = result_json;
+                     loop.quit();
+                   });
+  QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+  bridge.sendMessage(QStringLiteral("{\"to\":\"not-an-email\",\"subject\":\"x\"}"),
+                     QStringLiteral("mailbox-send"));
+  loop.exec();
+
+  Require(received_request == QStringLiteral("mailbox-send"),
+          "the async mailbox send should report its request id when it completes");
+  const auto result = ParseObject(received_result);
+  Require(!result.value(QStringLiteral("ok")).toBool() &&
+              result.value(QStringLiteral("error"))
+                  .toString()
+                  .contains(QStringLiteral("Invalid email")),
+          "an invalid recipient should fail before an EWS request");
+}
+
 void TestMailPluginRegistersAndStarts() {
   const auto repository = MakeRepository("cppwiki-mail-plugin-register-test");
   storage::RepositoryDocumentAccess access(repository);
@@ -242,6 +309,8 @@ int main(int argc, char** argv) {
   TestManifestIncludesConfiguredEwsHostAndCredential();
   TestMailWebBridgeReadsStateAndBuildsInvitations();
   TestAsyncMailOperationCompletesThroughTheSignal();
+  TestAsyncMailboxListCompletesThroughTheSignal();
+  TestAsyncMailboxSendValidatesRecipients();
   TestMailPluginRegistersAndStarts();
   std::cout << "mail plugin tests passed\n";
   return EXIT_SUCCESS;
