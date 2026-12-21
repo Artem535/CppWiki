@@ -1,7 +1,9 @@
 = ADR-022: Matrix Chat Token Broker via MAS Admin API
 
-:revdate: 2026-12-19
+:revdate: 2026-12-21
 :status: Accepted
+
+NOTE: The broker contract in this ADR is unchanged. On 2026-12-21 the desktop transport was migrated from the native `MatrixChatPage`/libQuotient to a QWebEngine-hosted React chat using `matrix-js-sdk`. References below to libQuotient and `MatrixChatPage` describe the initial implementation and live validation; the current client is `src/gui/matrix_web_chat_page.*` + `ChatBridge` + `frontend/editor/src/chat`.
 
 == Context
 
@@ -61,10 +63,11 @@ The server:
   Matrix device, and returns the personal access token;
 . never sends the MAS admin client secret to the desktop and never logs the returned token.
 
-The desktop `MatrixChatPage` asks `cppwiki_server` for this token when the CppWiki auth session
-is available, then calls libQuotient's `assumeIdentity(userId, deviceId, accessToken)` and
-starts `/sync`. Manual password login and SSO remain fallback controls. The device id is
-generated once on the desktop and persisted locally, so repeated logins reuse one Matrix
+The desktop chat page asks `cppwiki_server` for this token when the CppWiki auth session is
+available (through the QWebChannel `ChatBridge`), then starts `matrix-js-sdk` with the returned
+homeserver, user, device id and access token and calls `/sync`. There is no manual Matrix
+password/SSO form in the web client; CppWiki login is the only interactive login. The device id
+is generated once on the desktop and persisted locally, so repeated logins reuse one Matrix
 device.
 
 Configuration lives in the `matrix` section of `config/server.yaml` (or the corresponding
@@ -76,10 +79,9 @@ The response also carries a `sessionId`. When a token has an `expiresAt`, the de
 a broker refresh before expiry. When the CppWiki session signs out, the desktop calls the
 matching authenticated `POST /api/v1/chat/matrix-token/revoke` endpoint with that `sessionId`;
 the server verifies that the MAS personal session belongs to the current user before revoking
-it. A broker refresh revokes the previous personal session. Sign-out also logs out the
-libQuotient connection, which performs a best-effort Matrix `/logout` and removes the local
-keychain entry, account settings and local database; a fallback cleanup runs if that logout
-fails.
+it. A broker refresh revokes the previous personal session. On CppWiki sign-out the bridge
+clears the session, revokes the broker session and the web client stops `matrix-js-sdk`; the
+QWebEngine profile retains only its normal browser storage.
 
 == Deployment record
 
@@ -115,7 +117,7 @@ Two operational details matter:
 * Signing in to CppWiki is the only interactive login; chat is available immediately.
 * CppWiki keeps its Authentik identity, roles and groups, so Sync Gateway channel access and
   admin checks do not change.
-* The Matrix transport remains behind the existing CppWiki-owned chat page and libQuotient
+* The Matrix transport remains behind the existing CppWiki-owned chat page and `ChatBridge`
   boundary; the broker only issues credentials.
 
 === Negative / follow-ups
@@ -127,19 +129,19 @@ Two operational details matter:
 * The mapping relies on Authentik `preferred_username` matching the MAS localpart; installations
   with different mapping rules need an explicit mapping configuration or a lookup by another
   stable link attribute.
-* Personal-session expiry and refresh are handled by the desktop timer; sign-out revokes the
-  known `sessionId` when the CppWiki sign-out signal arrives. With
-  `token_expires_in_seconds: 0`, a token lives until revoked. Local keychain/account/database
-  cleanup is handled by libQuotient logout with a fallback; Matrix device cleanup is
-  best-effort. Revoking all sessions if the desktop loses its stored `sessionId` remains a
-  follow-up.
+* Personal-session expiry and refresh are handled by the desktop `ChatBridge` timer; sign-out
+  revokes the known `sessionId` when the CppWiki sign-out signal arrives. With
+  `token_expires_in_seconds: 0`, a token lives until revoked. Browser-profile storage lives
+  under QWebEngine's profile; Matrix device cleanup is best-effort. Revoking all sessions if the
+  desktop loses its stored `sessionId` remains a follow-up.
 * Only MAS/Synapse standard token introspection and Admin API availability are assumed; the
   endpoint must be revisited if MAS changes the admin API.
 * LiveKit call tokens will follow the same server-side pattern (issue from the authenticated
   CppWiki session) in a later slice.
 * The desktop app now uses Matrix unconditionally; the Mattermost fallback and the
-  `CPPWIKI_ENABLE_MATRIX` option were removed. The Linux AppImage ships libQuotient and Matrix.
-  Windows/macOS packaging still needs its installable Matrix dependency/run environment.
+  `CPPWIKI_ENABLE_MATRIX` option were removed. The desktop chat is a `frontend/editor` Vite
+  entry bundled with the editor; the Linux, Windows and macOS packages ship `editor-dist/chat.html`
+  and no libQuotient runtime.
 
 == Alternatives considered
 
@@ -162,4 +164,4 @@ Two operational details matter:
   link:https://element-hq.github.io/matrix-authentication-service/reference/scopes.html[OAuth 2.0 scopes].
 * Implementation: `src/server/service/matrix_token_service.*`, `src/server/handlers/matrix_token_handler.*`,
   `src/server/components/matrix_config_component.*`; desktop: `src/backend/backend_client.*`,
-  `src/gui/matrix_chat_page.*`.
+  `src/gui/chat_bridge.*`, `src/gui/matrix_web_chat_page.*`, `frontend/editor/src/chat`.

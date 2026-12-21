@@ -1,8 +1,8 @@
 name: Matrix Desktop Build
 
-# Builds the Linux desktop app with its Matrix chat transport (libQuotient). The heavy
-# libQuotient/Rust dependency tree is cached after the first successful run. This workflow
-# proves that the app links, its wire-contract test passes, and the chat page starts offscreen.
+# Builds the Linux desktop app with its QWebEngine/web Matrix chat transport. This workflow
+# proves that the app and the editor/chat bundle build, the broker wire-contract test passes,
+# and the chat page starts offscreen.
 on:
   pull_request:
     branches:
@@ -13,7 +13,7 @@ on:
       - "CMakeLists.txt"
       - "CMakePresets.json"
       - "cmake/**"
-      - "scripts/bootstrap-libquotient.sh"
+      - "frontend/editor/**"
       - "src/**"
       - "tests/**"
       - "vcpkg.json"
@@ -26,7 +26,7 @@ on:
       - "CMakeLists.txt"
       - "CMakePresets.json"
       - "cmake/**"
-      - "scripts/bootstrap-libquotient.sh"
+      - "frontend/editor/**"
       - "src/**"
       - "tests/**"
       - "vcpkg.json"
@@ -41,8 +41,7 @@ concurrency:
 
 env:
   VCPKG_ROOT: ${{ github.workspace }}/vcpkg
-  # Keep in sync with package-release.yml. Qt 6.10+ needs the Qt Core private headers
-  # (Qt6CorePrivate) for libQuotient; the preflight step verifies they are present.
+  # Keep in sync with package-release.yml.
   CPPWIKI_QT_VERSION: "6.10.3"
   CPPWIKI_QT_MODULES: "qtwebengine qtwebchannel qtnetworkauth qtpositioning qtserialport"
 
@@ -50,9 +49,7 @@ jobs:
   matrix-desktop:
     name: Build Matrix-enabled desktop (Linux)
     runs-on: ubuntu-24.04
-    # The first run is cold: it builds the matrix-rust-sdk crypto crate (release/LTO) and
-    # the vcpkg dependency tree. Later runs reuse the caches above.
-    timeout-minutes: 180
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
@@ -99,7 +96,7 @@ jobs:
       - name: Verify required Qt modules
         run: |
           missing=""
-          for component in Core Gui Widgets DBus NetworkAuth Sql Test Qml Quick QuickWidgets WebChannel WebEngineWidgets Svg CorePrivate; do
+          for component in Core Gui Widgets DBus NetworkAuth Sql Test Qml Quick QuickWidgets WebChannel WebEngineWidgets Svg; do
             if ! find "${QT_ROOT_DIR}" -name "Qt6${component}Config.cmake" -print -quit | grep -q .; then
               missing="${missing} ${component}"
             fi
@@ -108,34 +105,6 @@ jobs:
             echo "::error::Missing Qt components:${missing} under ${QT_ROOT_DIR}"
             exit 1
           fi
-
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo registry
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: matrix-cargo-${{ runner.os }}-${{ hashFiles('scripts/bootstrap-libquotient.sh') }}
-
-      - name: Restore libQuotient dependencies
-        uses: actions/cache/restore@v4
-        with:
-          path: .deps/quotient-deps
-          key: matrix-deps-${{ runner.os }}-qt${{ env.CPPWIKI_QT_VERSION }}-${{ hashFiles('scripts/bootstrap-libquotient.sh') }}
-
-      - name: Build libQuotient dependencies
-        run: |
-          QT_PREFIX="${QT_ROOT_DIR:-}" scripts/bootstrap-libquotient.sh
-
-      - name: Save libQuotient dependencies
-        if: always() && hashFiles('.deps/quotient-deps/usr/.matrix-deps-version') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: .deps/quotient-deps
-          key: matrix-deps-${{ runner.os }}-qt${{ env.CPPWIKI_QT_VERSION }}-${{ hashFiles('scripts/bootstrap-libquotient.sh') }}
 
       - name: Set up vcpkg
         run: |
@@ -150,10 +119,11 @@ jobs:
           restore-keys: |
             vcpkg-binarycache-release-${{ runner.os }}-
 
-      - name: Configure Matrix-enabled desktop
+      - name: Configure desktop with web chat bundle
         run: |
           cmake --preset matrix-ci \
-            -DCMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/.deps/quotient-deps/usr;${QT_ROOT_DIR}"
+            -DCPPWIKI_BUILD_EDITOR_BUNDLE_WITH_APP=ON \
+            -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR}"
 
       - name: Save vcpkg binary cache
         if: always()
@@ -162,12 +132,16 @@ jobs:
           path: ~/.cache/vcpkg/archives
           key: vcpkg-binarycache-release-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
 
-      - name: Build Matrix-enabled desktop and Matrix test
+      - name: Build desktop and Matrix test
         run: cmake --build --preset matrix-ci --parallel
 
-      - name: Verify libQuotient linkage
+      - name: Verify web chat bundle and no libQuotient linkage
         run: |
-          ldd build/matrix-ci/src/cppwiki | grep -i 'libQuotient'
+          test -f frontend/editor/dist/chat.html
+          if ldd build/matrix-ci/src/cppwiki | grep -q 'libQuotientQt6'; then
+            echo "::error::libQuotientQt6 is still linked"
+            exit 1
+          fi
 
       - name: Run Matrix wire-contract test
         run: |
@@ -175,7 +149,7 @@ jobs:
             -R '^cppwiki_backend_matrix_token_tests$' \
             --output-on-failure
 
-      - name: Smoke-start the Matrix-enabled desktop
+      - name: Smoke-start the desktop
         run: |
           set +e
           QT_QPA_PLATFORM=offscreen timeout 8 build/matrix-ci/src/cppwiki \

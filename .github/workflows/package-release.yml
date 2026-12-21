@@ -94,34 +94,6 @@ jobs:
           modules: ${{ env.CPPWIKI_QT_MODULES }}
           cache: true
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo registry
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: matrix-cargo-${{ runner.os }}-${{ hashFiles('scripts/bootstrap-libquotient.sh') }}
-
-      - name: Restore libQuotient dependencies
-        uses: actions/cache/restore@v4
-        with:
-          path: .deps/quotient-deps
-          key: matrix-deps-${{ runner.os }}-qt${{ env.CPPWIKI_QT_VERSION }}-${{ hashFiles('scripts/bootstrap-libquotient.sh') }}
-
-      - name: Bootstrap libQuotient
-        run: |
-          QT_PREFIX="${QT_ROOT_DIR:-}" scripts/bootstrap-libquotient.sh
-
-      - name: Save libQuotient dependencies
-        if: always() && hashFiles('.deps/quotient-deps/usr/.matrix-deps-version') != ''
-        uses: actions/cache/save@v4
-        with:
-          path: .deps/quotient-deps
-          key: matrix-deps-${{ runner.os }}-qt${{ env.CPPWIKI_QT_VERSION }}-${{ hashFiles('scripts/bootstrap-libquotient.sh') }}
-
       - name: Set up vcpkg
         run: |
           git clone https://github.com/microsoft/vcpkg "${VCPKG_ROOT}"
@@ -144,7 +116,7 @@ jobs:
       - name: Bootstrap Couchbase Lite
         run: scripts/bootstrap-cblite.sh linux-x86_64
 
-      - name: Configure (release preset, server disabled, Matrix enabled)
+      - name: Configure (release preset, server disabled, web chat bundle enabled)
         run: |
           cmake --preset release \
             -DCPPWIKI_BUILD_SERVER=OFF \
@@ -153,7 +125,7 @@ jobs:
             -DCPPWIKI_BUILD_ADMIN_CLI=OFF \
             -DCPPWIKI_ENABLE_CBLITE_STORAGE=ON \
             -DCPPWIKI_CBLITE_ROOT="${{ github.workspace }}/.deps/couchbase-lite/linux-x86_64" \
-            -DCMAKE_PREFIX_PATH="${GITHUB_WORKSPACE}/.deps/quotient-deps/usr;${QT_ROOT_DIR}"
+            -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR}"
 
       - name: Save vcpkg binary cache
         if: always()
@@ -165,18 +137,20 @@ jobs:
       - name: Build
         run: cmake --build --preset release
 
-      - name: Verify Matrix linked into release binary
+      - name: Verify release binary dependencies
         run: |
           if ldd build/release/src/cppwiki | grep -q 'not found'; then
             ldd build/release/src/cppwiki | grep 'not found'
             exit 1
           fi
-          ldd build/release/src/cppwiki | grep -i 'libQuotient'
 
       - name: Install to AppDir
         run: |
           mkdir -p build/release/AppDir/usr
           cmake --install build/release --config Release --prefix "${{ github.workspace }}/build/release/AppDir/usr"
+
+      - name: Verify web chat bundle installed
+        run: test -f "${{ github.workspace }}/build/release/AppDir/usr/bin/editor-dist/chat.html"
 
       - name: Stage desktop file and icon
         run: |
@@ -211,19 +185,13 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           QT_PREFIX="${QT_ROOT_DIR}"
-          QUOTIENT_SO="$(find "${GITHUB_WORKSPACE}/.deps/quotient-deps/usr" -name libQuotientQt6.so -print -quit)"
-          if [ -z "${QUOTIENT_SO}" ]; then
-            echo "::error::libQuotientQt6.so was not found in the bootstrap prefix"
-            exit 1
-          fi
-          QUOTIENT_LIBDIR="$(dirname "${QUOTIENT_SO}")"
           # The installed app keeps only $ORIGIN-based RPATH, so the build-tree RPATH that
           # points at LiveKit/ONNX Runtime/sherpa-onnx is gone by the time linuxdeploy scans
           # the AppDir. Feed linuxdeploy every directory the build-tree binary resolves, plus
           # the AppDir's own co-located libraries.
           BUILD_LIB_DIRS="$(ldd build/release/src/cppwiki | awk '$2 == "=>" {print $3}' | xargs -r -n1 dirname | sort -u | paste -sd: -)"
           export PATH="$QT_PREFIX/bin:$PATH"
-          export LD_LIBRARY_PATH="$QT_PREFIX/lib:${GITHUB_WORKSPACE}/build/release/AppDir/usr/bin:${QUOTIENT_LIBDIR}:${BUILD_LIB_DIRS}:${LD_LIBRARY_PATH:-}"
+          export LD_LIBRARY_PATH="$QT_PREFIX/lib:${GITHUB_WORKSPACE}/build/release/AppDir/usr/bin:${BUILD_LIB_DIRS}:${LD_LIBRARY_PATH:-}"
           # plugin-qt does not copy the offscreen platform plugin, but the packaged smoke
           # test runs headless. Copy it into the staged plugin tree so the AppImage is
           # self-contained for the smoke check.
@@ -239,15 +207,6 @@ jobs:
             --plugin qt \
             --output appimage
           find . -maxdepth 1 -type f -name '*.AppImage' ! -name 'linuxdeploy*.AppImage' -exec mv {} dist/ \;
-
-      - name: Verify libQuotient was bundled
-        run: |
-          BUNDLED="$(find build/release/AppDir -name 'libQuotientQt6.so*' -print -quit)"
-          if [ -z "${BUNDLED}" ]; then
-            echo "::error::libQuotientQt6.so was not bundled into the AppDir"
-            exit 1
-          fi
-          echo "Bundled: ${BUNDLED}"
 
       - name: Smoke-start the packaged AppImage
         env:

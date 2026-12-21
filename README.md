@@ -141,29 +141,23 @@ and local file access remain outside the web runtime.
 - CMake 3.24 or newer
 - Ninja
 - A C++20 compiler
-- Qt 6.5 or newer with Core, Gui, Widgets, NetworkAuth, WebChannel,
-  WebEngineWidgets, Svg, Qml, Quick, and QuickWidgets
+- Qt 6.5 or newer (6.8+ for the desktop app) with Core, Gui, Widgets, NetworkAuth,
+  WebChannel, WebEngineWidgets, Svg, Qml, Quick, and QuickWidgets
 - vcpkg in manifest mode
 - Node.js and npm for the editor bundle and documentation site
 - Docker or another Compose-compatible runtime for the local backend stack
 
 Qt is not installed by vcpkg. Install Qt separately and provide its prefix with
-`CMAKE_PREFIX_PATH` when CMake cannot find it automatically. Desktop builds require Qt 6.8+
-and the native Matrix chat transport's libQuotient; Qt 6.10+ also needs the Qt Core private
-headers.
+`CMAKE_PREFIX_PATH` when CMake cannot find it automatically. The desktop app hosts the Matrix
+chat as a web client in QWebEngine and requires Qt 6.8+ (for `QWebEnginePermission`); there is no
+libQuotient dependency.
 
 ## Build the desktop application
 
-The desktop chat is Matrix-only. Build the pinned libQuotient dependency chain once before
-configuring the desktop app:
-
-~~~bash
-QT_PREFIX=/path/to/Qt/6.10.3/gcc_64 scripts/bootstrap-libquotient.sh
-~~~
-
-The script installs into `.deps/quotient-deps/usr`, and the root CMakeLists adds that prefix
-automatically. It needs the SQLite3 and OpenSSL development packages, Rust and Qt 6.8+; see the
-libQuotient build spike for details. Server-only presets do not need it.
+The Matrix chat is a React/matrix-js-sdk page in `frontend/editor` hosted by the QWebEngine chat
+page. Configure with `-DCPPWIKI_BUILD_EDITOR_BUNDLE_WITH_APP=ON` (or build the `editor_bundle`
+target) so the editor and chat bundles are built and installed; without the bundle the Chat page
+shows a build-instructions fallback.
 
 Initialize submodules, set up vcpkg, and configure the standard Debug preset:
 
@@ -197,7 +191,7 @@ Useful CMake options:
 | CPPWIKI_BUILD_EDITOR_BUNDLE_WITH_APP | OFF | Build the frontend bundle as part of the app build |
 | CPPWIKI_ENABLE_CLANG_TIDY | OFF | Enable clang-tidy when available |
 
-For a server-only build, use the preset that does not require Qt or libQuotient:
+For a server-only build, use the preset that does not require Qt:
 
 ~~~bash
 cmake --preset server-debug
@@ -206,8 +200,8 @@ cmake --build --preset server-debug
 
 ## Build the editor bundle
 
-The embedded editor is developed independently as a Vite + React + TypeScript
-application:
+The embedded editor and the Matrix web chat are developed as a Vite + React + TypeScript
+application (`chat.html` is the second entry):
 
 ~~~bash
 cd frontend/editor

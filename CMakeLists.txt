@@ -104,14 +104,10 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     )
     set(CPPWIKI_QT_MIN_VERSION 6.5)
     if (CPPWIKI_BUILD_DESKTOP_APP)
-        # The native Matrix chat transport (libQuotient 0.10) requires Qt 6.8+.
+        # The QWebEngine chat host uses QWebEnginePermission/permissionRequested (Qt 6.8+).
         set(CPPWIKI_QT_MIN_VERSION 6.8)
     endif ()
     find_package(Qt6 ${CPPWIKI_QT_MIN_VERSION} REQUIRED COMPONENTS ${CPPWIKI_QT_COMPONENTS})
-    if (CPPWIKI_BUILD_DESKTOP_APP AND Qt6Core_VERSION VERSION_GREATER_EQUAL 6.10)
-        # libQuotient requires Qt Core private headers on Qt 6.10+.
-        find_package(Qt6 REQUIRED COMPONENTS CorePrivate)
-    endif ()
 endif ()
 
 # Meeting call capture/transport service plugin (issue #248): Qt Multimedia capture, LiveKit
@@ -134,11 +130,6 @@ if (CPPWIKI_BUILD_DESKTOP_APP)
     )
     FetchContent_MakeAvailable(qtkeychain)
 
-    # libQuotient's package calls find_package(Qt6Keychain); the FetchContent build already
-    # provides the qt6keychain target, so point the package lookup at a small shim config
-    # instead of requiring a separately installed QtKeychain.
-    set(Qt6Keychain_DIR "${CMAKE_SOURCE_DIR}/cmake/qtkeychain-shim")
-
     if (WIN32)
         # windeployqt's own isQtModule() heuristic (qtbase src/tools/windeployqt/main.cpp)
         # treats any DLL name starting with "Qt" + a digit equal to QT_VERSION_MAJOR as a
@@ -150,15 +141,6 @@ if (CPPWIKI_BUILD_DESKTOP_APP)
         # elsewhere still refers to the `qt6keychain` target) to sidestep the collision.
         set_target_properties(qt6keychain PROPERTIES OUTPUT_NAME "cppwiki-qtkeychain")
     endif ()
-endif ()
-
-if (CPPWIKI_BUILD_DESKTOP_APP)
-    # The desktop chat is Matrix-only. The repository-local bootstrap script installs
-    # libQuotient and its dependencies under .deps/quotient-deps/usr; make that prefix
-    # discoverable by default while still honouring an explicit CMAKE_PREFIX_PATH.
-    list(PREPEND CMAKE_PREFIX_PATH "${CMAKE_SOURCE_DIR}/.deps/quotient-deps/usr")
-    find_package(QuotientQt6 CONFIG REQUIRED)
-    message(STATUS "Chat transport: using libQuotient at ${QuotientQt6_DIR}")
 endif ()
 
 if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)

@@ -285,14 +285,11 @@ target_link_libraries(cppwiki_app
 
 target_sources(cppwiki_app
         PRIVATE
-        gui/matrix_chat_page.cc
-        gui/matrix_chat_page.h
         gui/chat_bridge.cc
         gui/chat_bridge.h
         gui/matrix_web_chat_page.cc
         gui/matrix_web_chat_page.h
 )
-target_link_libraries(cppwiki_app PRIVATE QuotientQt6)
 
 qt_add_resources(cppwiki_app cppwiki_qml_resources
         PREFIX "/cppwiki"
