@@ -1,0 +1,60 @@
+= ADR-023: Huddle Calls via a Dedicated CppWiki Token-Backend
+
+:revdate: 2026-12-21
+:status: Accepted
+
+== Context
+
+The Matrix chat is the only chat surface in the desktop client. A Huddle needs audio (and
+potentially video) through the existing LiveKit infrastructure without introducing a second
+identity provider or exposing a call-service account credential to desktop users.
+
+The deployed call stack on `psy` is a `pcm-token-backend` instance plus a Sessio call web UI and
+the LiveKit SFU. That instance is account-bearer based: an account creates a meeting with a planned
+window, and participants join through an invitation URL (code + passcode) that exchanges for a
+LiveKit token. The existing PCM instance has no mapping from Authentik users to PCM accounts, so
+it cannot be used directly by CppWiki users. The native `Meeting_Call_Service` has no token
+issuance, remote audio playout, or call shell UI.
+
+== Decision
+
+Use a *separate* token-backend instance for CppWiki, deployed beside the existing LiveKit SFU, with
+its own SQLite database and service account:
+
+* `cppwiki-token-backend` runs separately from the PCM instance and uses the same LiveKit SFU. It
+  has its own database, invitations, and account. The account bearer is server-side only.
+* Its API is exposed under `https://api.cppwiki.ru/v1`; the Sessio call UI is served under
+  `https://api.cppwiki.ru/join` with that instance's API. Invitations use the configured
+  `https://api.cppwiki.ru/join#code={}&passcode={}` base.
+* `cppwiki_server` owns the service-account credential. It exposes an authenticated
+  `POST /api/v1/chat/huddle` endpoint that creates a one-hour meeting and returns `meetingRef`,
+  `invitationUrl`, `scheduledStart`, and `scheduledEnd`.
+* The desktop `ChatBridge` exposes `requestHuddle` and `openHuddle` to the web chat. On success the
+  chat posts `Huddle: <invitationUrl>` into the active Matrix room and opens the invitation in the
+  system browser. CppWiki web-chat messages with that prefix render a `Join Huddle` button for all
+  participants.
+* Room membership is the access boundary for the Huddle invitation. The invitation URL contains the
+  invitation code and passcode; it is a bearer secret for the call and must not be logged by the
+  server.
+
+== Consequences
+
+* CppWiki users do not need a PCM account or a second login. Starting a Huddle uses the normal
+  CppWiki Authentik session and the server-side service account.
+* Calls use the existing LiveKit SFU, but CppWiki's meeting accounts, meetings, and invitations are
+  isolated from PCM's database.
+* A Huddle is valid for its one-hour scheduled window from the dedicated token-backend. Starting a
+  new Huddle creates a new meeting and invitation.
+* The call UI is the existing Sessio call web UI, opened outside QWebEngine so its browser media
+  permissions are handled by the user's browser. Branding and embedding can be improved separately.
+* At this iteration there is no per-user PCM account mapping and no MatrixRTC/Element Call. If that
+  mapping or an embedded LiveKit client is needed later, it replaces the link/UI layer but not the
+  server-side account bearer boundary.
+
+== Verification
+
+The dedicated token-backend was verified on `psy`: service-account creation, authenticated meeting
+creation, invitation URL issuance, and public redemption into a LiveKit client token all returned
+`200`; the test meeting was invalidated afterwards. The CppWiki server endpoint and desktop bridge
+are covered by the calls-config test and the Huddle result parser test; live end-to-end verification
+is recorded on issue #299 after the server image deployment.

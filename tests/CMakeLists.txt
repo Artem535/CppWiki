@@ -1431,6 +1431,18 @@ target_link_libraries(cppwiki_backend_matrix_token_tests
 cppwiki_apply_common_options(cppwiki_backend_matrix_token_tests)
 add_test(NAME cppwiki_backend_matrix_token_tests COMMAND cppwiki_backend_matrix_token_tests)
 
+# Huddle invitation wire contract: the desktop bridge must parse the server-issued link.
+add_executable(cppwiki_backend_huddle_tests
+  backend/huddle_result_test.cc
+)
+target_include_directories(cppwiki_backend_huddle_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(cppwiki_backend_huddle_tests
+  PRIVATE
+    Qt6::Core
+)
+cppwiki_apply_common_options(cppwiki_backend_huddle_tests)
+add_test(NAME cppwiki_backend_huddle_tests COMMAND cppwiki_backend_huddle_tests)
+
 add_executable(cppwiki_search_fts_plugin_tests
   plugins/search_fts_plugin_test.cc
   ${CMAKE_SOURCE_DIR}/src/gui/unified_search_dialog.cc
