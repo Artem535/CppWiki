@@ -301,3 +301,35 @@
   font-size: 12px;
   line-height: 1.4;
 }
+
+/* Attachments and thread-specific polish. */
+.file-card {
+  text-decoration: none;
+  color: inherit;
+  transition: background .12s ease;
+}
+.file-card:hover {
+  background: #30353f;
+}
+.file-card .file-name,
+.file-card .file-meta {
+  display: block;
+}
+.image-link {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  margin-top: 5px;
+}
+.image-preview {
+  display: block;
+  max-width: 340px;
+  max-height: 240px;
+  border: 1px solid #3d4552;
+  border-radius: 9px;
+  object-fit: cover;
+}
+.play-btn:disabled {
+  opacity: .45;
+  cursor: default;
+}

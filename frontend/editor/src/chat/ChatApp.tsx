@@ -2,133 +2,32 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   ClientEvent,
   EventType,
+  RelationType,
   RoomEvent,
   createClient,
   type MatrixClient,
   type Room,
+  type Thread,
 } from "matrix-js-sdk";
 import {
   connectChatBridge,
   type ChatBridgeClient,
   type ChatSession,
 } from "./chatBridge";
-
-const AVATAR_COLORS = ["#4c9d7a", "#d06565", "#9b6bd6", "#b274c9", "#4f7cff", "#c58b4a"];
-
-type MessageView = {
-  id: string;
-  senderId: string;
-  senderName: string;
-  initials: string;
-  color: string;
-  body: string;
-  ts: number;
-  dayKey: string;
-  dayLabel: string;
-  own: boolean;
-  group: boolean;
-};
-
-function localPart(userId: string): string {
-  return userId.replace(/^@/, "").split(":")[0] || "user";
-}
-
-function initialsFor(name: string): string {
-  const parts = name.replace(/^@/, "").split(/[\s._-]+/).filter(Boolean);
-  if (parts.length === 0) {
-    return "?";
-  }
-  if (parts.length === 1) {
-    return parts[0].slice(0, 2).toUpperCase();
-  }
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
-
-function colorFor(value: string): string {
-  let hash = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    hash = (hash * 31 + value.charCodeAt(index)) % AVATAR_COLORS.length;
-  }
-  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
-}
-
-function dayKeyFor(ts: number): string {
-  const date = new Date(ts);
-  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-}
-
-function dayLabelFor(ts: number): string {
-  const date = new Date(ts);
-  const today = new Date();
-  if (dayKeyFor(ts) === dayKeyFor(today.getTime())) {
-    return "Today";
-  }
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
-
-function timeFor(ts: number): string {
-  return new Date(ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-}
-
-function readDirectRoomIds(client: MatrixClient): Set<string> {
-  const event = client.getAccountData(EventType.Direct);
-  const content = event?.getContent<Record<string, string[]>>();
-  const ids = new Set<string>();
-  if (content) {
-    for (const rooms of Object.values(content)) {
-      for (const roomId of rooms) {
-        ids.add(roomId);
-      }
-    }
-  }
-  return ids;
-}
-
-function collectMessages(room: Room, ownUserId: string): MessageView[] {
-  const messages: MessageView[] = [];
-  let previous: { senderId: string; ts: number } | null = null;
-
-  for (const [index, event] of room.getLiveTimeline().getEvents().entries()) {
-    if (event.getType() !== "m.room.message" || event.isRedacted()) {
-      continue;
-    }
-    const content = event.getContent<{ body?: string; msgtype?: string }>();
-    const body = content.body ?? "";
-    if (!body.trim()) {
-      continue;
-    }
-    const senderId = event.getSender();
-    if (!senderId) {
-      continue;
-    }
-    const ts = event.getTs();
-    const member = room.getMember(senderId);
-    const own = senderId === ownUserId;
-    const senderName = own ? "You" : (member?.name ?? localPart(senderId));
-    const group =
-      previous !== null &&
-      previous.senderId === senderId &&
-      dayKeyFor(previous.ts) === dayKeyFor(ts) &&
-      ts - previous.ts < 5 * 60 * 1000;
-
-    messages.push({
-      id: event.getId() ?? `${ts}-${index}`,
-      senderId,
-      senderName,
-      initials: own ? "Y" : initialsFor(senderName),
-      color: own ? "#9b6bd6" : colorFor(senderId),
-      body,
-      ts,
-      dayKey: dayKeyFor(ts),
-      dayLabel: dayLabelFor(ts),
-      own,
-      group,
-    });
-    previous = { senderId, ts };
-  }
-
-  return messages;
-}
+import {
+  collectMessages,
+  collectReactions,
+  colorFor,
+  errorMessage,
+  initialsFor,
+  localPart,
+  readDirectRoomIds,
+  relativeTime,
+  type ReactionView,
+  threadReplyEvents,
+  timeFor,
+} from "./chatModel";
+import { MessageMedia, Reactions } from "./messageParts";
 
 function SearchIcon() {
   return (
@@ -226,10 +125,6 @@ function EmojiIcon() {
   );
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export default function ChatApp() {
   const [session, setSession] = useState<ChatSession | null>(null);
   const [waiting, setWaiting] = useState(true);
@@ -244,9 +139,14 @@ export default function ChatApp() {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [toast, setToast] = useState("");
+  const [openThreadId, setOpenThreadId] = useState<string | null>(null);
+  const [threadDraft, setThreadDraft] = useState("");
+  const [threadSending, setThreadSending] = useState(false);
+  const [alsoSend, setAlsoSend] = useState(false);
 
   const clientRef = useRef<MatrixClient | null>(null);
   const messagesRef = useRef<HTMLDivElement | null>(null);
+  const threadBodyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let disposed = false;
@@ -400,10 +300,110 @@ export default function ChatApp() {
   }, [joinedRooms, activeRoomId]);
 
   const activeRoom = joinedRooms.find((room) => room.roomId === activeRoomId) ?? null;
+
+  const mainEvents = useMemo(() => {
+    if (!activeRoom) {
+      return [];
+    }
+    const replyIds = new Set<string>();
+    for (const thread of activeRoom.getThreads()) {
+      const rootId = thread.rootEvent?.getId() ?? thread.id;
+      for (const event of thread.events) {
+        const eventId = event.getId();
+        if (eventId && eventId !== rootId) {
+          replyIds.add(eventId);
+        }
+      }
+    }
+    return activeRoom
+      .getLiveTimeline()
+      .getEvents()
+      .filter((event) => !replyIds.has(event.getId() ?? ""));
+  }, [activeRoom, revision]);
+
+  const threadsByRoot = useMemo(() => {
+    const threads = new Map<string, Thread>();
+    if (activeRoom) {
+      for (const thread of activeRoom.getThreads()) {
+        threads.set(thread.rootEvent?.getId() ?? thread.id, thread);
+      }
+    }
+    return threads;
+  }, [activeRoom, revision]);
+
+  const reactionMap = useMemo(() => {
+    if (!activeRoom || !session) {
+      return new Map<string, ReactionView[]>();
+    }
+    const events = [
+      ...activeRoom.getLiveTimeline().getEvents(),
+      ...activeRoom.getThreads().flatMap((thread) => thread.events),
+    ];
+    return collectReactions(events, session.userId);
+  }, [activeRoom, session, revision]);
+
   const activeMessages = useMemo(
-    () => (activeRoom && session ? collectMessages(activeRoom, session.userId) : []),
-    [activeRoom, session, revision],
+    () =>
+      activeRoom && session
+        ? collectMessages(
+            activeRoom,
+            mainEvents,
+            clientRef.current,
+            session.userId,
+            reactionMap,
+            threadsByRoot,
+          )
+        : [],
+    [activeRoom, mainEvents, reactionMap, revision, session, threadsByRoot],
   );
+
+  const openThread =
+    openThreadId && activeRoom
+      ? (activeRoom.getThread(openThreadId) ?? threadsByRoot.get(openThreadId) ?? null)
+      : null;
+
+  const openThreadParent = useMemo(() => {
+    if (!activeRoom || !openThreadId || !session) {
+      return null;
+    }
+    const fromMain = activeMessages.find((message) => message.id === openThreadId);
+    if (fromMain) {
+      return fromMain;
+    }
+    if (!openThread?.rootEvent) {
+      return null;
+    }
+    return (
+      collectMessages(
+        activeRoom,
+        [openThread.rootEvent],
+        clientRef.current,
+        session.userId,
+        reactionMap,
+        threadsByRoot,
+      )[0] ?? null
+    );
+  }, [activeMessages, activeRoom, openThread, openThreadId, reactionMap, session, threadsByRoot]);
+
+  const threadReplies = useMemo(() => {
+    if (!activeRoom || !openThread || !session) {
+      return [];
+    }
+    return collectMessages(
+      activeRoom,
+      threadReplyEvents(openThread),
+      clientRef.current,
+      session.userId,
+      reactionMap,
+      new Map<string, Thread>(),
+    );
+  }, [activeRoom, openThread, reactionMap, revision, session]);
+
+  useEffect(() => {
+    setOpenThreadId(null);
+    setThreadDraft("");
+    setAlsoSend(false);
+  }, [activeRoomId]);
 
   useEffect(() => {
     const element = messagesRef.current;
@@ -411,6 +411,13 @@ export default function ChatApp() {
       element.scrollTop = element.scrollHeight;
     }
   }, [activeRoomId, activeMessages.length]);
+
+  useEffect(() => {
+    const element = threadBodyRef.current;
+    if (element) {
+      element.scrollTop = element.scrollHeight;
+    }
+  }, [openThreadId, threadReplies.length]);
 
   useEffect(() => {
     if (!toast) {
@@ -444,6 +451,53 @@ export default function ChatApp() {
       notify(`Could not send: ${errorMessage(sendError)}`);
     } finally {
       setSending(false);
+    }
+  };
+
+  const sendThreadReply = async () => {
+    const client = clientRef.current;
+    const text = threadDraft.trim();
+    if (!client || !activeRoom || !openThreadId || !text || threadSending) {
+      return;
+    }
+    setThreadSending(true);
+    try {
+      await client.sendTextMessage(activeRoom.roomId, openThreadId, text);
+      if (alsoSend) {
+        await client.sendTextMessage(activeRoom.roomId, text);
+      }
+      setThreadDraft("");
+    } catch (sendError: unknown) {
+      notify(`Could not send thread reply: ${errorMessage(sendError)}`);
+    } finally {
+      setThreadSending(false);
+    }
+  };
+
+  const toggleReaction = async (targetEventId: string, key: string) => {
+    const client = clientRef.current;
+    if (!client || !activeRoom) {
+      return;
+    }
+    const existing = (reactionMap.get(targetEventId) ?? []).find((reaction) => reaction.key === key);
+    try {
+      if (existing?.active && existing.eventId) {
+        await client.redactEvent(activeRoom.roomId, existing.eventId);
+        return;
+      }
+      if (existing?.active) {
+        notify("That reaction is still loading; try again in a moment.");
+        return;
+      }
+      await client.sendEvent(activeRoom.roomId, EventType.Reaction, {
+        "m.relates_to": {
+          rel_type: RelationType.Annotation,
+          event_id: targetEventId,
+          key,
+        },
+      });
+    } catch (reactionError: unknown) {
+      notify(`Could not update reaction: ${errorMessage(reactionError)}`);
     }
   };
 
@@ -648,7 +702,58 @@ export default function ChatApp() {
                                   <span className="msg-time">{timeFor(message.ts)}</span>
                                 </div>
                               ) : null}
-                              <div className="msg-text">{message.body}</div>
+                              {message.attachment ? (
+                                <MessageMedia media={message.attachment} />
+                              ) : (
+                                <div className="msg-text">{message.body}</div>
+                              )}
+                              <Reactions
+                                reactions={message.reactions}
+                                onToggle={(key) => void toggleReaction(message.id, key)}
+                              />
+                              {message.threadCount > 0 && message.threadId ? (
+                                <div className="message-meta">
+                                  <button
+                                    className="thread-replies"
+                                    type="button"
+                                    onClick={() => setOpenThreadId(message.threadId ?? null)}
+                                  >
+                                    <span className="reply-avatars">
+                                      {message.threadParticipants.map((participant, participantIndex) => (
+                                        <span
+                                          key={`${participant.name}-${participantIndex}`}
+                                          style={{ background: participant.color }}
+                                          title={participant.name}
+                                        >
+                                          {participant.initials}
+                                        </span>
+                                      ))}
+                                    </span>
+                                    {message.threadCount} replies
+                                    {message.threadLastTs ? (
+                                      <span className="thread-last">
+                                        · last reply {relativeTime(message.threadLastTs)}
+                                      </span>
+                                    ) : null}
+                                  </button>
+                                </div>
+                              ) : null}
+                            </div>
+                            <div className="msg-actions">
+                              <button
+                                type="button"
+                                title="React with 👍"
+                                onClick={() => void toggleReaction(message.id, "👍")}
+                              >
+                                👍
+                              </button>
+                              <button
+                                type="button"
+                                title="Reply in thread"
+                                onClick={() => setOpenThreadId(message.id)}
+                              >
+                                Reply
+                              </button>
                             </div>
                           </div>
                         </Fragment>
@@ -713,6 +818,117 @@ export default function ChatApp() {
                 </div>
               ) : null}
             </section>
+
+            {openThreadId && openThreadParent ? (
+              <aside className="thread-panel">
+                <div className="thread-head">
+                  <span>Thread</span>
+                  <button
+                    className="thread-close"
+                    type="button"
+                    title="Close thread"
+                    aria-label="Close thread"
+                    onClick={() => setOpenThreadId(null)}
+                  >
+                    ×
+                  </button>
+                </div>
+                <div className="thread-context">
+                  {activeIsDirect ? "" : "#"}
+                  {activeRoom?.name}
+                </div>
+                <div className="thread-body" ref={threadBodyRef}>
+                  <div className="thread-parent message">
+                    <span
+                      className="msg-avatar"
+                      style={{ background: openThreadParent.color }}
+                      aria-hidden="true"
+                    >
+                      {openThreadParent.initials}
+                    </span>
+                    <div className="msg-body">
+                      <div className="author-row">
+                        <span className="author-name">{openThreadParent.senderName}</span>
+                        <span className="msg-time">{timeFor(openThreadParent.ts)}</span>
+                      </div>
+                      {openThreadParent.attachment ? (
+                        <MessageMedia media={openThreadParent.attachment} />
+                      ) : (
+                        <div className="msg-text">{openThreadParent.body}</div>
+                      )}
+                      <Reactions
+                        reactions={openThreadParent.reactions}
+                        onToggle={(key) => void toggleReaction(openThreadParent.id, key)}
+                      />
+                    </div>
+                  </div>
+                  <div className="thread-count">{threadReplies.length} replies</div>
+                  {threadReplies.map((reply) => (
+                    <div className="thread-message" key={reply.id}>
+                      <span
+                        className="msg-avatar"
+                        style={{ background: reply.color }}
+                        aria-hidden="true"
+                      >
+                        {reply.initials}
+                      </span>
+                      <div className="msg-body">
+                        <div className="author-row">
+                          <span className="author-name">{reply.senderName}</span>
+                          <span className="msg-time">{timeFor(reply.ts)}</span>
+                        </div>
+                        {reply.attachment ? (
+                          <MessageMedia media={reply.attachment} />
+                        ) : (
+                          <div className="msg-text">{reply.body}</div>
+                        )}
+                        <Reactions
+                          reactions={reply.reactions}
+                          onToggle={(key) => void toggleReaction(reply.id, key)}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="thread-reply-wrap">
+                  <div className="thread-reply">
+                    <textarea
+                      value={threadDraft}
+                      onChange={(event) => setThreadDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault();
+                          void sendThreadReply();
+                        }
+                      }}
+                      rows={1}
+                      placeholder="Reply…"
+                      aria-label="Reply in thread"
+                    />
+                    <div className="thread-reply-bottom">
+                      <span className="spacer" />
+                      <label className="also-send">
+                        <input
+                          type="checkbox"
+                          checked={alsoSend}
+                          onChange={(event) => setAlsoSend(event.target.checked)}
+                        />
+                        Also send to {activeIsDirect ? "" : "#"}
+                        {activeRoom?.name}
+                      </label>
+                      <button
+                        className="send"
+                        type="button"
+                        disabled={threadSending || threadDraft.trim().length === 0}
+                        onClick={() => void sendThreadReply()}
+                      >
+                        Reply
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </aside>
+            ) : null}
           </div>
         </main>
       </div>
