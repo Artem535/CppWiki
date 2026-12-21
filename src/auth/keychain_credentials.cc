@@ -4,7 +4,6 @@
 
 #include <QEventLoop>
 #include <QString>
-#include <QTimer>
 #include <memory>
 #include <optional>
 #include <string>
@@ -13,16 +12,14 @@
 namespace cppwiki::auth {
 namespace {
 
-constexpr int kKeychainTimeoutMs = 5000;
-
 auto RunJob(QKeychain::Job* job) -> void {
+  // QKeychain jobs auto-delete themselves by default. The caller owns the job through a
+  // unique_ptr and reads its result after the wait loop, so let that unique_ptr manage the
+  // lifetime; otherwise a fast keychain reply can be deleted before Acquire/Save reads it.
+  job->setAutoDelete(false);
   QEventLoop loop;
-  QTimer timeout;
-  timeout.setSingleShot(true);
   QObject::connect(job, &QKeychain::Job::finished, &loop, &QEventLoop::quit);
-  QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
   job->start();
-  timeout.start(kKeychainTimeoutMs);
   loop.exec();
 }
 
