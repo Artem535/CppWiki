@@ -1128,7 +1128,7 @@ function CalendarPage() {
 
   if (!bridge) {
     return (
-      <div className="plugin-root">
+      <div className="plugin-root calendar-page">
         <div className="plugin-banner plugin-banner-info">Connecting to the Calendar bridge…</div>
         {banner ? <div className={`plugin-banner plugin-banner-${banner.kind}`}>{banner.text}</div> : null}
       </div>
@@ -1136,7 +1136,7 @@ function CalendarPage() {
   }
 
   return (
-    <div className="plugin-root">
+    <div className="plugin-root calendar-page">
       <header className="plugin-header">
         <div>
           <h1>Calendar</h1>
