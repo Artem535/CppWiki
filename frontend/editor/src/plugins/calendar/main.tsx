@@ -1,5 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { createViewMonthGrid } from "@schedule-x/calendar";
+import { createEventsServicePlugin } from "@schedule-x/events-service";
+import { ScheduleXCalendar, useCalendarApp } from "@schedule-x/react";
+import "temporal-polyfill/global";
+import type {} from "temporal-polyfill/types/global";
+import "@schedule-x/theme-default/dist/index.css";
 import { Modal } from "../modal";
 import { getWebChannelObject, parseJson } from "../webChannel";
 import "../plugin-ui.css";
@@ -48,6 +54,7 @@ type ContactDoc = {
 type CalendarState = {
   ok: boolean;
   error?: string;
+  timezone: string;
   month: string;
   monthLabel: string;
   today: string;
@@ -175,6 +182,11 @@ function errorText(error: unknown): string {
 
 function occurrenceKey(occurrence: Occurrence): string {
   return `${occurrence.documentId}|${occurrence.occurrenceStart}`;
+}
+
+function scheduleEventId(occurrence: Occurrence): string {
+  const safe = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, "_");
+  return `${safe(occurrence.documentId)}-${safe(occurrence.occurrenceStart)}`;
 }
 
 function kindLabel(kind: string): string {
@@ -669,6 +681,110 @@ function ContactEditor({
   );
 }
 
+type ScheduleEvent = {
+  id: string;
+  title: string;
+  start: Temporal.PlainDate | Temporal.ZonedDateTime;
+  end: Temporal.PlainDate | Temporal.ZonedDateTime;
+  calendarId: string;
+  occurrence: Occurrence;
+};
+
+function toScheduleEvents(state: CalendarState): ScheduleEvent[] {
+  const timeZone = state.timezone || "UTC";
+  const events: ScheduleEvent[] = [];
+  for (const day of state.days) {
+    for (const occurrence of day.occurrences) {
+      const id = scheduleEventId(occurrence);
+      if (occurrence.allDay) {
+        events.push({
+          id,
+          title: occurrence.title || "Untitled event",
+          start: Temporal.PlainDate.from(occurrence.start.slice(0, 10)),
+          end: Temporal.PlainDate.from(occurrence.end.slice(0, 10)),
+          calendarId: occurrence.kind === "personal" ? "personal" : "work",
+          occurrence,
+        });
+      } else {
+        events.push({
+          id,
+          title: occurrence.title || "Untitled event",
+          start: Temporal.PlainDateTime.from(occurrence.start).toZonedDateTime(timeZone),
+          end: Temporal.PlainDateTime.from(occurrence.end).toZonedDateTime(timeZone),
+          calendarId: occurrence.kind === "personal" ? "personal" : "work",
+          occurrence,
+        });
+      }
+    }
+  }
+  return events;
+}
+
+function ScheduleMonth({
+  state,
+  onEventClick,
+  onDateClick,
+}: {
+  state: CalendarState;
+  onEventClick: (occurrence: Occurrence) => void;
+  onDateClick: (date: string) => void;
+}) {
+  const eventsService = useState(() => createEventsServicePlugin())[0];
+  const handlersRef = useRef({ onEventClick, onDateClick });
+  handlersRef.current = { onEventClick, onDateClick };
+  const monthView = useMemo(() => createViewMonthGrid(), []);
+  const calendar = useCalendarApp({
+    views: [monthView],
+    defaultView: monthView.name,
+    selectedDate: Temporal.PlainDate.from(state.selectedDate),
+    events: toScheduleEvents(state),
+    timezone: state.timezone || "UTC",
+    isDark: true,
+    firstDayOfWeek: 1,
+    calendars: {
+      work: {
+        colorName: "work",
+        darkColors: {
+          main: "#8aa4ff",
+          container: "#2c3554",
+          onContainer: "#e6ebff",
+        },
+      },
+      personal: {
+        colorName: "personal",
+        darkColors: {
+          main: "#cf9cff",
+          container: "#3a2f50",
+          onContainer: "#f3e8ff",
+        },
+      },
+    },
+    callbacks: {
+      onEventClick(calendarEvent) {
+        const event = calendarEvent as unknown as ScheduleEvent;
+        if (event.occurrence) {
+          handlersRef.current.onEventClick(event.occurrence);
+        }
+      },
+      onClickDate(date) {
+        handlersRef.current.onDateClick(date.toString());
+      },
+    },
+    plugins: [eventsService],
+  });
+
+  useEffect(() => {
+    if (calendar) {
+      eventsService.set(toScheduleEvents(state));
+    }
+  }, [calendar, eventsService, state]);
+
+  if (!calendar) {
+    return <div className="empty">Loading calendar…</div>;
+  }
+  return <ScheduleXCalendar calendarApp={calendar} />;
+}
+
 function CalendarPage() {
   const [bridge, setBridge] = useState<CalendarBridge | null>(null);
   const [state, setState] = useState<CalendarState | null>(null);
@@ -1076,39 +1192,19 @@ function CalendarPage() {
 
       <div className="calendar-layout">
         <div className="calendar-grid-wrap">
-          <div className="calendar-weekdays">
-            {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((weekday) => (
-              <div key={weekday} className="calendar-weekday">
-                {weekday}
-              </div>
-            ))}
-          </div>
-          <div className="calendar-grid">
-            {state?.days.map((day) => (
-              <button
-                key={day.date}
-                type="button"
-                className={`calendar-day${day.inMonth ? "" : " outside"}${
-                  day.date === state.selectedDate ? " selected" : ""
-                }${day.isToday ? " today" : ""}`}
-                onClick={() => void selectDate(day.date)}
-              >
-                <span className="day-number">{Number(day.date.slice(8, 10))}</span>
-                <span className="day-events">
-                  {day.occurrences.slice(0, 3).map((occurrence) => (
-                    <span
-                      key={occurrenceKey(occurrence)}
-                      className={`event-chip${occurrence.kind === "personal" ? " personal" : ""}`}
-                    >
-                      {timeLabel(occurrence)} {occurrence.title || "Untitled"}
-                    </span>
-                  ))}
-                  {day.occurrences.length > 3 ? (
-                    <span className="day-more">+{day.occurrences.length - 3} more</span>
-                  ) : null}
-                </span>
-              </button>
-            ))}
+          <div className="calendar-schedule">
+            {state ? (
+              <ScheduleMonth
+                key={`${state.month}|${state.selectedDate}`}
+                state={state}
+                onEventClick={requestEdit}
+                onDateClick={(date) => {
+                  void selectDate(date);
+                }}
+              />
+            ) : (
+              <div className="empty">Loading calendar…</div>
+            )}
           </div>
         </div>
 

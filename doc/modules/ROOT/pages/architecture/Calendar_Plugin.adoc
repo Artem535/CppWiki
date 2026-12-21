@@ -110,13 +110,17 @@ first slice simple and recoverable; richer series links can be added when extern
 `CalendarPlugin` contributes a `rail.mode` "Calendar". Its rail widget is a `PluginWebView`
 that loads `frontend/editor/dist/calendar.html` and exposes `CalendarWebBridge` under
 `cppwikiCalendar`. The bridge keeps the selected month/date/filter and returns JSON state, while
-all domain logic remains in `CalendarService`. The view is created lazily when the Calendar rail
+all domain logic remains in `CalendarService`. The month grid is rendered with
+https://schedule-x.dev[Schedule-X] (MIT, React adapter + default theme) using the occurrences
+expanded by C++; the C++ bridge also supplies the system timezone so Schedule-X displays the same
+local wall-clock time as the selected-day panel. The view is created lazily when the Calendar rail
 button is first selected, through `UiRegistry::Activate` and the host-side `PluginViewContext`; a
 profile without the plugin shows a readable "Calendar plugin is not available" state.
 
 The web view provides:
 
-* a six-week Monday-first month grid populated by expanded occurrences;
+* a Monday-first Schedule-X month grid populated by occurrences expanded by C++ (the Schedule-X
+  header is hidden; the existing Calendar toolbar drives month navigation);
 * previous/today/next month controls and an All/Work/Personal filter;
 * a selected-day event list with Work/Personal labels, Edit/Delete actions and participant
   summaries;
@@ -173,6 +177,8 @@ open.
   split behavior.
 * `cppwiki_calendar_plugin_tests` — manifest permissions, calendar bridge month-grid/contact state,
   bridge event creation, read-only document viewers and plugin registration/start.
+* Frontend build: `npm run build`; the calendar page's Schedule-X integration was additionally
+  exercised against real data (event creation, event click/edit modal, month navigation).
   display and read-only document viewer.
 * Build/test matrix results are recorded in issue #283 / the MR.
 
