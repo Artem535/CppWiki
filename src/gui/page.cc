@@ -159,6 +159,14 @@ QWidget* Page::ContentWidget() const {
   return content_widget_;
 }
 
+void Page::SetDocumentTreeVisible(bool visible) {
+  // Keep the container itself visible: its stretch keeps the footer pinned to the bottom while
+  // the tree is hidden in Calendar/Mail/AI/Code modes.
+  if (workspace_tree_view_ != nullptr) {
+    workspace_tree_view_->setVisible(visible);
+  }
+}
+
 void Page::BuildUi() {
   // Create the QWebEngineView and QWebChannel.
   channel_ = new QWebChannel(this);
@@ -274,7 +282,13 @@ void Page::BuildUi() {
   workspace_tree_view_->setDefaultDropAction(Qt::MoveAction);
   workspace_tree_view_->setDragDropMode(QAbstractItemView::InternalMove);
   workspace_tree_view_->setDragDropOverwriteMode(false);
-  page_panel_layout->addWidget(workspace_tree_view_, 1);
+  sidebar_tree_container_ = new QWidget(page_panel_);
+  sidebar_tree_container_->setObjectName(QStringLiteral("sidebarTreeContainer"));
+  auto* sidebar_tree_layout = new QVBoxLayout(sidebar_tree_container_);
+  sidebar_tree_layout->setContentsMargins(0, 0, 0, 0);
+  sidebar_tree_layout->setSpacing(0);
+  sidebar_tree_layout->addWidget(workspace_tree_view_, 1);
+  page_panel_layout->addWidget(sidebar_tree_container_, 1);
 
   connect(workspace_tree_view_, &QTreeView::clicked, this, [this](const QModelIndex& index) {
     if (index.isValid()) {
@@ -471,7 +485,8 @@ void Page::BuildUi() {
     ShowEditorForCurrentDocument();
     EmitDocumentKindState();
   });
-  connect(editor_bridge_, &bridge::QEditorBridge::propertiesChanged, this, &Page::propertiesChanged);
+  connect(editor_bridge_, &bridge::QEditorBridge::propertiesChanged, this,
+          &Page::propertiesChanged);
 
   ApplyBridgeSessionContext();
   LoadEditor();
@@ -693,6 +708,7 @@ void Page::OnTreePressed(const QModelIndex& index) {
   if (workspace_tree_model_->isWorkspace(index)) {
     if (const auto workspace_id = WorkspaceIdFromIndex(index); workspace_id.has_value()) {
       ActivateWorkspace(*workspace_id);
+      emit documentsModeRequested();
     }
     return;
   }
@@ -707,6 +723,7 @@ void Page::OnTreePressed(const QModelIndex& index) {
   }
   selected_page_id_ = QString::fromStdString(*doc_id);
   OpenDocumentWithAccess(selected_page_id_);
+  emit documentsModeRequested();
 }
 
 void Page::CreateNewDocument(const QString& workspace_id, document::DocumentKind kind) {
@@ -813,6 +830,7 @@ void Page::HandleCreatedDocument(const QVariantMap& response, const QString& wor
   ExpandAncestors(page_id);
   SelectDocumentById(page_id);
   OpenDocumentWithAccess(page_id);
+  emit documentsModeRequested();
 }
 
 void Page::SelectDocumentById(const QString& page_id) {
