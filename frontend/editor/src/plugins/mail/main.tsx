@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Modal } from "../modal";
 import { getWebChannelObject, parseJson } from "../webChannel";
@@ -74,8 +74,12 @@ type MailBridge = {
   deleteOutbox(entryId: string, callback: (json: string) => void): void;
   copyText(text: string, callback: (json: string) => void): void;
   saveText(text: string, defaultFileName: string, callback: (json: string) => void): void;
-  sendQueued(callback: (json: string) => void): void;
-  syncCalendar(callback: (json: string) => void): void;
+  sendQueued(requestId: string): void;
+  syncCalendar(requestId: string): void;
+  operationFinished: {
+    connect(callback: (requestId: string, resultJson: string) => void): void;
+    disconnect(callback: (requestId: string, resultJson: string) => void): void;
+  };
 };
 
 type PreviewState = {
@@ -135,6 +139,10 @@ function MailPage() {
   const [selectedOutboxId, setSelectedOutboxId] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<OutboxEntry | null>(null);
+  const pendingOperations = useRef(
+    new Map<string, { resolve: (result: MailResult) => void; reject: (error: Error) => void }>(),
+  );
+  const operationSequence = useRef(0);
 
   const load = useCallback(async () => {
     if (!bridge) {
@@ -171,6 +179,28 @@ function MailPage() {
     void load().catch((error) => setBanner({ kind: "error", text: errorText(error) }));
   }, [bridge, load]);
 
+  useEffect(() => {
+    if (!bridge) {
+      return;
+    }
+    const handler = (requestId: string, resultJson: string) => {
+      const pending = pendingOperations.current.get(requestId);
+      if (!pending) {
+        return;
+      }
+      pendingOperations.current.delete(requestId);
+      try {
+        pending.resolve(parseJson<MailResult>(resultJson));
+      } catch (error) {
+        pending.reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    };
+    bridge.operationFinished.connect(handler);
+    return () => {
+      bridge.operationFinished.disconnect(handler);
+    };
+  }, [bridge]);
+
   const run = async <T,>(
     label: string,
     action: () => Promise<T>,
@@ -190,6 +220,22 @@ function MailPage() {
 
   const selectedEvent = state?.events.find((event) => event.id === selectedEventId) ?? null;
   const selectedOutbox = state?.outbox.find((entry) => entry.id === selectedOutboxId) ?? null;
+
+  const runEwsOperation = (method: "sendQueued" | "syncCalendar"): Promise<MailResult> =>
+    new Promise((resolve, reject) => {
+      if (!bridge) {
+        reject(new Error("The Mail bridge is not available."));
+        return;
+      }
+      const requestId = `${Date.now()}-${++operationSequence.current}`;
+      pendingOperations.current.set(requestId, { resolve, reject });
+      try {
+        bridge[method](requestId);
+      } catch (error) {
+        pendingOperations.current.delete(requestId);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
 
   const createInvitation = async () => {
     if (!bridge || !selectedEvent) {
@@ -319,7 +365,7 @@ function MailPage() {
     }
     await run(
       "Sending queued invitations",
-      () => invoke<MailResult>((callback) => bridge.sendQueued(callback)),
+      () => runEwsOperation("sendQueued"),
       async (result) => {
         if (!result.ok) {
           setBanner({ kind: "error", text: result.error ?? "EWS send failed." });
@@ -340,7 +386,7 @@ function MailPage() {
     }
     await run(
       "Importing Exchange calendar",
-      () => invoke<MailResult>((callback) => bridge.syncCalendar(callback)),
+      () => runEwsOperation("syncCalendar"),
       async (result) => {
         if (!result.ok) {
           setBanner({ kind: "error", text: result.error ?? "Exchange calendar sync failed." });
@@ -602,6 +648,15 @@ function MailPage() {
             Remove “{deleteTarget.subject || "this invitation"}” from the local outbox?
           </p>
         </Modal>
+      ) : null}
+
+      {busy ? (
+        <div className="plugin-busy-overlay" role="status" aria-live="polite" aria-busy="true">
+          <div className="plugin-loading">
+            <span className="plugin-spinner" aria-hidden="true" />
+            {busy}…
+          </div>
+        </div>
       ) : null}
     </div>
   );

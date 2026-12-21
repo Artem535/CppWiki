@@ -8,9 +8,15 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMetaObject>
+#include <QPointer>
+#include <QRunnable>
 #include <QString>
+#include <QThreadPool>
+#include <QTimer>
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -42,6 +48,41 @@ auto OkObject() -> QJsonObject {
 auto ErrorObject(const std::string& error) -> QJsonObject {
   return QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStr(error)}};
 }
+
+class MailOperation final : public QRunnable {
+ public:
+  using Task = std::function<QString()>;
+
+  MailOperation(QPointer<MailWebBridge> bridge, QString request_id, Task task)
+      : bridge_(std::move(bridge)), request_id_(std::move(request_id)), task_(std::move(task)) {}
+
+  void run() override {
+    QString result;
+    try {
+      result = task_();
+    } catch (const std::exception& exception) {
+      result = JsonOf(ErrorObject(exception.what()));
+    } catch (...) {
+      result = JsonOf(ErrorObject("The EWS operation failed."));
+    }
+    if (!bridge_) {
+      return;
+    }
+    QMetaObject::invokeMethod(
+        bridge_.data(),
+        [bridge = bridge_, request_id = request_id_, result = std::move(result)]() {
+          if (bridge) {
+            emit bridge->operationFinished(request_id, result);
+          }
+        },
+        Qt::QueuedConnection);
+  }
+
+ private:
+  QPointer<MailWebBridge> bridge_;
+  QString request_id_;
+  Task task_;
+};
 
 struct MailDocuments {
   std::vector<cppwiki::calendar::CalendarEventEntry> events;
@@ -290,8 +331,8 @@ auto MailWebBridge::copyText(const QString& text) -> QString {
 
 auto MailWebBridge::saveText(const QString& text, const QString& default_file_name) -> QString {
   const auto path =
-      QFileDialog::getSaveFileName(nullptr, QStringLiteral("Save invitation"), default_file_name,
-                                   QStringLiteral("iCalendar (*.ics)"));
+      QFileDialog::getSaveFileName(QApplication::activeWindow(), QStringLiteral("Save invitation"),
+                                   default_file_name, QStringLiteral("iCalendar (*.ics)"));
   if (path.isEmpty()) {
     auto root = OkObject();
     root.insert(QStringLiteral("cancelled"), true);
@@ -305,41 +346,55 @@ auto MailWebBridge::saveText(const QString& text, const QString& default_file_na
   return JsonOf(OkObject());
 }
 
-auto MailWebBridge::sendQueued() -> QString {
-  cppwiki::mail::MailOutbox outbox(OutboxPath(storage_));
-  const auto config = MakeEwsConfig(settings_, credentials_, ews_allowed_hosts_);
-  int sent = 0;
-  int failed = 0;
-  std::string error;
-  if (!cppwiki::mail::SendQueuedEwsInvitations(config, outbox, &sent, &failed, &error)) {
-    return JsonOf(ErrorObject(error));
-  }
-  auto root = OkObject();
-  root.insert(QStringLiteral("sent"), sent);
-  root.insert(QStringLiteral("failed"), failed);
-  return JsonOf(root);
+auto MailWebBridge::sendQueued(const QString& request_id) -> void {
+  QTimer::singleShot(0, this, [this, request_id]() {
+    const auto config = MakeEwsConfig(settings_, credentials_, ews_allowed_hosts_);
+    const auto outbox_path = OutboxPath(storage_);
+    auto task = [config, outbox_path]() -> QString {
+      cppwiki::mail::MailOutbox outbox(outbox_path);
+      int sent = 0;
+      int failed = 0;
+      std::string error;
+      if (!cppwiki::mail::SendQueuedEwsInvitations(config, outbox, &sent, &failed, &error)) {
+        return JsonOf(ErrorObject(error));
+      }
+      auto root = OkObject();
+      root.insert(QStringLiteral("sent"), sent);
+      root.insert(QStringLiteral("failed"), failed);
+      return JsonOf(root);
+    };
+    QThreadPool::globalInstance()->start(
+        new MailOperation(QPointer<MailWebBridge>(this), request_id, std::move(task)));
+  });
 }
 
-auto MailWebBridge::syncCalendar() -> QString {
-  const auto ews = MakeEwsConfig(settings_, credentials_, ews_allowed_hosts_);
-  const auto root_path = storage_.Root();
-  cppwiki::mail::EwsCalendarSyncConfig config;
-  config.ews = ews;
-  config.workspace_id = settings_.Get("calendar_workspace_id").value_or(std::string("default"));
-  config.state_path =
-      root_path.empty() ? std::filesystem::path() : root_path / "ews_calendar_state.json";
-  std::string error;
-  const auto result = cppwiki::mail::SyncEwsCalendar(config, documents_, &error);
-  if (!result) {
-    return JsonOf(ErrorObject(error));
-  }
-  auto root = OkObject();
-  root.insert(QStringLiteral("imported"), static_cast<qint64>(result->imported));
-  root.insert(QStringLiteral("updated"), static_cast<qint64>(result->updated));
-  root.insert(QStringLiteral("removed"), static_cast<qint64>(result->removed));
-  root.insert(QStringLiteral("skipped"), static_cast<qint64>(result->skipped));
-  root.insert(QStringLiteral("conflicts"), static_cast<qint64>(result->conflicts));
-  return JsonOf(root);
+auto MailWebBridge::syncCalendar(const QString& request_id) -> void {
+  QTimer::singleShot(0, this, [this, request_id]() {
+    const auto ews = MakeEwsConfig(settings_, credentials_, ews_allowed_hosts_);
+    const auto root_path = storage_.Root();
+    cppwiki::mail::EwsCalendarSyncConfig config;
+    config.ews = ews;
+    config.workspace_id = settings_.Get("calendar_workspace_id").value_or(std::string("default"));
+    config.state_path =
+        root_path.empty() ? std::filesystem::path() : root_path / "ews_calendar_state.json";
+    auto* documents = &documents_;
+    auto task = [config, documents]() -> QString {
+      std::string error;
+      const auto result = cppwiki::mail::SyncEwsCalendar(config, *documents, &error);
+      if (!result) {
+        return JsonOf(ErrorObject(error));
+      }
+      auto root = OkObject();
+      root.insert(QStringLiteral("imported"), static_cast<qint64>(result->imported));
+      root.insert(QStringLiteral("updated"), static_cast<qint64>(result->updated));
+      root.insert(QStringLiteral("removed"), static_cast<qint64>(result->removed));
+      root.insert(QStringLiteral("skipped"), static_cast<qint64>(result->skipped));
+      root.insert(QStringLiteral("conflicts"), static_cast<qint64>(result->conflicts));
+      return JsonOf(root);
+    };
+    QThreadPool::globalInstance()->start(
+        new MailOperation(QPointer<MailWebBridge>(this), request_id, std::move(task)));
+  });
 }
 
 }  // namespace cppwiki::plugins::mail
