@@ -14,6 +14,19 @@
 #include "document/document_kind_registry.h"
 
 namespace cppwiki::gui {
+namespace {
+
+// Calendar events/contacts/groups are specialist documents owned by the Calendar plugin. They
+// remain normal workspace documents (backup, trash, search, sync) but must not flood the general
+// Documents tree. The Calendar rail mode is their navigation surface.
+bool ShouldShowInDocumentTree(const document::DocumentKind& kind) {
+  return kind != document::DocumentKind::kCalendarEvent &&
+         kind != document::DocumentKind::kClientProfile &&
+         kind != document::DocumentKind::kColleagueProfile &&
+         kind != document::DocumentKind::kColleagueGroup;
+}
+
+}  // namespace
 
 // DocumentTreeItem implementation
 DocumentTreeItem::DocumentTreeItem(const storage::DocumentSummary& summary,
@@ -367,6 +380,9 @@ void DocumentTreeModel::setDocuments(const std::vector<storage::DocumentSummary>
 }
 
 void DocumentTreeModel::appendDocument(const storage::DocumentSummary& document) {
+  if (!ShouldShowInDocumentTree(document.kind)) {
+    return;
+  }
   auto* workspace_item = findWorkspaceItem(document.workspace_id);
   if (workspace_item == nullptr) {
     beginResetModel();
@@ -434,7 +450,7 @@ void DocumentTreeModel::buildTree(const std::vector<storage::DocumentSummary>& d
   }
 
   for (const auto& doc : documents) {
-    if (doc.id.empty()) {
+    if (doc.id.empty() || !ShouldShowInDocumentTree(doc.kind)) {
       continue;
     }
     const auto workspace_id = doc.workspace_id.empty() ? std::string{"default"} : doc.workspace_id;
