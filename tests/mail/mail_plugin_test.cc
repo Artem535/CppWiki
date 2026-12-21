@@ -1,13 +1,18 @@
 #include "plugins/mail/mail_plugin.h"
 
 #include <QApplication>
-#include <QListWidget>
-#include <QPushButton>
+#include <QEventLoop>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QString>
+#include <QTimer>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -17,7 +22,7 @@
 #include "mail/mail_outbox.h"
 #include "plugins/executor.h"
 #include "plugins/host.h"
-#include "plugins/mail/mail_view.h"
+#include "plugins/mail/mail_web_bridge.h"
 #include "plugins/manifest.h"
 #include "storage/document_access.h"
 #include "storage/file_document_repository.h"
@@ -38,24 +43,42 @@ void Require(bool condition, std::string_view message) {
   }
 }
 
-class TestViewContext final : public plugins::IViewContext {
+class TestSettings final : public plugins::IPluginSettings {
  public:
-  [[nodiscard]] auto PluginId() const -> std::string_view override {
-    return plugins::kMailPluginId;
+  auto Get(std::string_view key) -> std::optional<std::string> override {
+    const auto found = values_.find(std::string(key));
+    return found == values_.end() ? std::nullopt : std::optional<std::string>(found->second);
   }
-  [[nodiscard]] auto ContributionId() const -> std::string_view override {
-    return plugins::kMailRailContributionId;
+  auto Set(std::string_view key, std::string_view value) -> bool override {
+    values_[std::string(key)] = std::string(value);
+    return true;
   }
-  [[nodiscard]] auto ThemeToken(std::string_view) const -> std::string override {
-    return {};
+
+ private:
+  std::map<std::string, std::string> values_;
+};
+
+class TestStorage final : public plugins::IPluginStorage {
+ public:
+  explicit TestStorage(std::filesystem::path root) : root_(std::move(root)) {}
+  [[nodiscard]] auto Root() const -> std::filesystem::path override {
+    return root_;
   }
-  auto RunCommand(std::string_view, std::string_view) -> bool override {
-    return false;
-  }
-  auto SetSurface(const plugins::SurfaceNode&) -> bool override {
-    return false;
+
+ private:
+  std::filesystem::path root_;
+};
+
+class TestCredentials final : public plugins::ICredentials {
+ public:
+  auto Acquire(std::string_view) -> std::optional<std::string> override {
+    return std::nullopt;
   }
 };
+
+auto ParseObject(const QString& json) -> QJsonObject {
+  return QJsonDocument::fromJson(json.toUtf8()).object();
+}
 
 auto MakeRepository(std::string_view name) -> std::shared_ptr<storage::FileDocumentRepository> {
   const auto directory = std::filesystem::temp_directory_path() / std::string(name);
@@ -75,7 +98,7 @@ void TestManifestIncludesConfiguredEwsHostAndCredential() {
   Require(permissions.CanUseCredential("ews-password"),
           "the EWS-enabled manifest should allow the EWS password credential");
   Require(permissions.CanReadKind("calendarEvent") && permissions.CanReadKind("clientProfile") &&
-              permissions.filesystem_plugin_data,
+              permissions.CanWriteKind("calendarEvent") && permissions.filesystem_plugin_data,
           "the EWS-enabled manifest should keep the mail core permissions");
 
   const auto plain = plugins::ParseManifest(plugins::MakeMailPluginManifest({}));
@@ -84,8 +107,8 @@ void TestManifestIncludesConfiguredEwsHostAndCredential() {
           "without an EWS host the mail plugin should keep no network or credential permission");
 }
 
-void TestMailViewShowsEventsAndOutbox() {
-  const auto repository = MakeRepository("cppwiki-mail-plugin-view-test");
+void TestMailWebBridgeReadsStateAndBuildsInvitations() {
+  const auto repository = MakeRepository("cppwiki-mail-bridge-test");
   storage::RepositoryDocumentAccess access(repository);
   calendar::CalendarService service(access, "default");
   std::string error;
@@ -103,8 +126,8 @@ void TestMailViewShowsEventsAndOutbox() {
   Require(colleague_id.has_value(), "the colleague should be created: " + error);
 
   document::CalendarEventDocument event;
-  event.title = "Mail view event";
-  event.description = "Shown in the mail event list";
+  event.title = "Mail web event";
+  event.description = "Shown in the web mail event list";
   event.kind = document::CalendarEventKind::kWork;
   event.start = "2026-01-05T09:00:00";
   event.end = "2026-01-05T10:00:00";
@@ -114,53 +137,100 @@ void TestMailViewShowsEventsAndOutbox() {
   const auto event_id = service.CreateEvent(event, &error);
   Require(event_id.has_value(), "the event should be created: " + error);
 
-  const auto data_root = std::filesystem::temp_directory_path() / "cppwiki-mail-plugin-data-test";
+  const auto data_root = std::filesystem::temp_directory_path() / "cppwiki-mail-bridge-data";
   std::filesystem::remove_all(data_root);
   const auto mail_root = data_root / "cppwiki.mail";
   std::filesystem::create_directories(mail_root);
 
-  const auto invitation = mail::BuildMailInvitation(
-      event, *event_id, service.LoadClients(&error), service.LoadColleagues(&error),
-      service.LoadGroups(&error), "Organizer", "organizer@example.com", 1, &error);
-  Require(invitation.has_value(), "the outbox invitation should build: " + error);
-  mail::MailOutbox outbox(mail_root / "outbox.json");
-  const auto outbox_id = outbox.Queue(*invitation, &error);
-  Require(outbox_id.has_value(), "the outbox invitation should queue: " + error);
+  TestSettings settings;
+  settings.Set("organizer_name", "Organizer");
+  settings.Set("organizer_email", "organizer@example.com");
+  TestStorage storage(mail_root);
+  TestCredentials credentials;
+  gui_mail::MailWebBridge bridge(access, settings, storage, credentials, {});
 
+  const auto state = ParseObject(bridge.getState());
+  Require(state.value(QStringLiteral("ok")).toBool(), "the mail bridge state should succeed");
+  Require(state.value(QStringLiteral("events")).toArray().size() == 1,
+          "the mail bridge should list the calendar event");
+  Require(state.value(QStringLiteral("outbox")).toArray().isEmpty(),
+          "the mail bridge outbox should start empty");
+
+  const auto built = ParseObject(bridge.buildInvitation(QString::fromStdString(*event_id)));
+  Require(built.value(QStringLiteral("ok")).toBool(), "the mail bridge should build an invitation");
+  const auto invitation = built.value(QStringLiteral("invitation")).toObject();
+  Require(invitation.value(QStringLiteral("subject"))
+              .toString()
+              .contains(QStringLiteral("Mail web event")),
+          "the built invitation should carry the event subject");
+  Require(invitation.value(QStringLiteral("recipients")).toArray().size() == 2,
+          "the built invitation should resolve the client and colleague recipients");
+
+  const auto queued = ParseObject(bridge.queueInvitation(QString::fromStdString(*event_id)));
+  Require(queued.value(QStringLiteral("ok")).toBool(),
+          "the mail bridge should queue the invitation");
+  const auto entry_id = queued.value(QStringLiteral("id")).toString();
+  const auto after_queue = ParseObject(bridge.getState());
+  Require(after_queue.value(QStringLiteral("outbox")).toArray().size() == 1,
+          "the queued invitation should appear in the bridge state");
+
+  const auto preview = ParseObject(bridge.previewOutbox(entry_id));
+  Require(preview.value(QStringLiteral("ok")).toBool() &&
+              preview.value(QStringLiteral("invitation"))
+                      .toObject()
+                      .value(QStringLiteral("eventTitle"))
+                      .toString() == QStringLiteral("Mail web event"),
+          "previewing the outbox entry should return its invitation");
+  Require(ParseObject(bridge.deleteOutbox(entry_id)).value(QStringLiteral("ok")).toBool(),
+          "deleting the queued invitation should succeed");
+  Require(ParseObject(bridge.getState()).value(QStringLiteral("outbox")).toArray().isEmpty(),
+          "the deleted invitation should leave the outbox");
+}
+
+void TestAsyncMailOperationCompletesThroughTheSignal() {
+  const auto repository = MakeRepository("cppwiki-mail-async-bridge-test");
+  storage::RepositoryDocumentAccess access(repository);
+  const auto data_root = std::filesystem::temp_directory_path() / "cppwiki-mail-async-data";
+  std::filesystem::remove_all(data_root);
+  std::filesystem::create_directories(data_root);
+  TestSettings settings;
+  TestStorage storage(data_root);
+  TestCredentials credentials;
+  gui_mail::MailWebBridge bridge(access, settings, storage, credentials, {});
+
+  QString received_request;
+  QString received_result;
+  QEventLoop loop;
+  QObject::connect(&bridge, &gui_mail::MailWebBridge::operationFinished, &loop,
+                   [&](const QString& request_id, const QString& result_json) {
+                     received_request = request_id;
+                     received_result = result_json;
+                     loop.quit();
+                   });
+  QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+  bridge.syncCalendar(QStringLiteral("sync-request"));
+  loop.exec();
+
+  Require(received_request == QStringLiteral("sync-request"),
+          "the async sync should report its request id when it completes");
+  const auto result = ParseObject(received_result);
+  Require(!result.value(QStringLiteral("ok")).toBool() &&
+              result.value(QStringLiteral("error")).toString().contains(QStringLiteral("EWS URL")),
+          "an unconfigured async sync should complete with a readable error");
+}
+
+void TestMailPluginRegistersAndStarts() {
+  const auto repository = MakeRepository("cppwiki-mail-plugin-register-test");
+  storage::RepositoryDocumentAccess access(repository);
   plugins::InlineExecutor executor;
   plugins::PlatformServices services;
   services.documents = &access;
-  services.plugin_data_root = data_root;
   plugins::PluginHost host(executor, services);
   Require(plugins::RegisterMailPlugin(host).empty(), "the mail plugin should register");
   host.LoadAll();
   host.StartAll();
   Require(host.State(plugins::kMailPluginId) == plugins::PluginState::kStarted,
           "the mail plugin should start");
-
-  TestViewContext context;
-  Require(host.Ui().Activate(plugins::kMailPluginId, plugins::kMailRailContributionId, context),
-          "the mail native view should activate");
-  const auto* record = host.Ui().Find(plugins::kMailPluginId, plugins::kMailRailContributionId);
-  Require(record != nullptr && record->view != nullptr,
-          "activation should create the native mail view");
-  auto* view = dynamic_cast<gui_mail::MailView*>(record->view);
-  Require(view != nullptr, "the native view should be a MailView");
-
-  auto* events = view->findChild<QListWidget*>(QStringLiteral("mailEventList"));
-  auto* outbox_list = view->findChild<QListWidget*>(QStringLiteral("mailOutboxList"));
-  Require(events != nullptr && outbox_list != nullptr,
-          "the mail view should expose event and outbox lists");
-  Require(
-      events->count() == 1 && events->item(0)->text().contains(QStringLiteral("Mail view event")),
-      "the mail view should list calendar events");
-  Require(outbox_list->count() == 1 &&
-              outbox_list->item(0)->text().contains(QStringLiteral("Invitation: Mail view event")),
-          "the mail view should list queued invitations");
-  Require(view->findChild<QPushButton*>(QStringLiteral("mailSendQueued")) != nullptr,
-          "the mail view should expose the EWS batch send action");
-  Require(view->findChild<QPushButton*>(QStringLiteral("mailSyncEwsCalendar")) != nullptr,
-          "the mail view should expose the Exchange calendar sync action");
   host.StopAll();
 }
 
@@ -170,7 +240,9 @@ int main(int argc, char** argv) {
   qputenv("QT_QPA_PLATFORM", QByteArray("offscreen"));
   QApplication application(argc, argv);
   TestManifestIncludesConfiguredEwsHostAndCredential();
-  TestMailViewShowsEventsAndOutbox();
+  TestMailWebBridgeReadsStateAndBuildsInvitations();
+  TestAsyncMailOperationCompletesThroughTheSignal();
+  TestMailPluginRegistersAndStarts();
   std::cout << "mail plugin tests passed\n";
   return EXIT_SUCCESS;
 }

@@ -68,6 +68,27 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     )
 
     cppwiki_apply_common_options(cppwiki_plugins_ui)
+
+    # Shared QWebEngine host for plugin views whose UI is a React page (Mail/EWS, Calendar).
+    add_library(cppwiki_plugins_web STATIC
+            plugins/web_view.cc
+            plugins/web_view.h
+    )
+
+    target_include_directories(cppwiki_plugins_web
+            PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
+    target_link_libraries(cppwiki_plugins_web
+            PUBLIC
+            cppwiki_plugins
+            Qt6::Widgets
+            Qt6::WebChannel
+            Qt6::WebEngineWidgets
+    )
+
+    cppwiki_apply_common_options(cppwiki_plugins_web)
 endif ()
 
 # Host-side providers for the platform service facades used by connectors (settings, HTTP,

@@ -8,7 +8,8 @@
 #include <string>
 
 #include "plugins/host.h"
-#include "plugins/mail/mail_view.h"
+#include "plugins/mail/mail_web_bridge.h"
+#include "plugins/web_view.h"
 
 namespace cppwiki::plugins {
 
@@ -50,7 +51,11 @@ auto MailPlugin::CreateView(IViewContext& context) -> QWidget* {
   if (context_ == nullptr) {
     return nullptr;
   }
-  return new mail::MailView(*context_, ews_allowed_hosts_);
+  auto* bridge =
+      new mail::MailWebBridge(context_->Documents(), context_->Settings(), context_->Storage(),
+                              context_->Credentials(), ews_allowed_hosts_);
+  return new PluginWebView(QString::fromStdString(context.WebAssetDirectory()),
+                           QStringLiteral("mail.html"), bridge, QStringLiteral("cppwikiMail"));
 }
 
 auto RegisterMailPlugin(PluginHost& host, std::vector<std::string> ews_allowed_hosts)

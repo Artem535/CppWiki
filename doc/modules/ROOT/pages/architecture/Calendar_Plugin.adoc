@@ -10,8 +10,10 @@ remain later slices.
 
 == What it does
 
-The Tier A plugin `cppwiki.calendar` contributes a native Calendar mode to the workspace rail and
-makes the Sessio local calendar domain usable inside CppWiki:
+The Tier A plugin `cppwiki.calendar` contributes a Calendar mode to the workspace rail and makes
+the Sessio local calendar domain usable inside CppWiki. Its UI is a React/TypeScript page hosted
+in QWebEngine (the same web runtime as the editor) with a QWebChannel bridge to the calendar
+service:
 
 * a month view with work and personal events;
 * event creation/editing/deletion, including repeating series;
@@ -105,26 +107,29 @@ first slice simple and recoverable; richer series links can be added when extern
 
 == Calendar view and editing
 
-`CalendarView` is the plugin's native `rail.mode` contribution. It is created lazily when the
-Calendar rail button is first selected, through `UiRegistry::Activate` and the host-side
-`PluginViewContext`. The rail button is an app-level mode; the actual widget comes from the plugin
-registry, so a profile without the plugin shows a readable "Calendar plugin is not available"
-state instead of an empty page.
+`CalendarPlugin` contributes a `rail.mode` "Calendar". Its rail widget is a `PluginWebView`
+that loads `frontend/editor/dist/calendar.html` and exposes `CalendarWebBridge` under
+`cppwikiCalendar`. The bridge keeps the selected month/date/filter and returns JSON state, while
+all domain logic remains in `CalendarService`. The view is created lazily when the Calendar rail
+button is first selected, through `UiRegistry::Activate` and the host-side `PluginViewContext`; a
+profile without the plugin shows a readable "Calendar plugin is not available" state.
 
-The view provides:
+The web view provides:
 
 * a six-week Monday-first month grid populated by expanded occurrences;
 * previous/today/next month controls and an All/Work/Personal filter;
 * a selected-day event list with Work/Personal labels, Edit/Delete actions and participant
   summaries;
-* New event and Contacts dialogs;
+* web New event and Contacts modals;
 * a status line with event/client/colleague/group counts or the load error.
 
-The event dialog edits title, description, work/personal type, start/end, timezone, recurrence
-controls and participants. For a repeating occurrence the user chooses this / this and future /
-whole series before the dialog opens; the recurrence controls are disabled when editing a single
-occurrence. The Contacts dialog has Clients, Colleagues and Groups tabs with add/edit/delete. Group
-membership is a checklist of colleagues.
+The event modal edits title, description, work/personal type, start/end, all-day, timezone,
+recurrence controls and participants. For a repeating occurrence the user chooses this / this and
+future / whole series before the modal opens; the recurrence controls are disabled when editing a
+single occurrence. The Contacts modal has Clients, Colleagues and Groups tabs with add/edit/delete.
+Group membership is a checklist of colleagues. The read-only document-tree viewers for calendar
+document kinds remain small native QTextBrowser widgets; they are separate from the Calendar rail
+view.
 
 The calendar edits through `IDocumentAccess::Save`/`Trash` only. The default workspace is
 `default`; it is read from the plugin setting
@@ -166,7 +171,8 @@ open.
 * `cppwiki_calendar_service_tests` — contact CRUD and group membership; series expansion; this
   occurrence, this-and-future and whole-series edit/delete; trash/truncation and first-occurrence
   split behavior.
-* `cppwiki_calendar_plugin_tests` — manifest permissions, native view activation, month-grid event
+* `cppwiki_calendar_plugin_tests` — manifest permissions, calendar bridge month-grid/contact state,
+  bridge event creation, read-only document viewers and plugin registration/start.
   display and read-only document viewer.
 * Build/test matrix results are recorded in issue #283 / the MR.
 
