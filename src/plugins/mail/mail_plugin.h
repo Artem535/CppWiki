@@ -24,6 +24,9 @@ inline constexpr std::string_view kMailEwsDomainSettingsKey = "plugin.cppwiki.ma
 inline constexpr std::string_view kMailEwsUsernameSettingsKey = "plugin.cppwiki.mail.ews_username";
 inline constexpr std::string_view kMailEwsAuthSettingsKey = "plugin.cppwiki.mail.ews_auth";
 inline constexpr std::string_view kMailEwsPasswordCredentialId = "ews-password";
+inline constexpr std::string_view kMailCalendarWorkspaceSettingsKey =
+    "plugin.cppwiki.mail.calendar_workspace_id";
+inline constexpr std::string_view kMailCalendarWorkspaceDefault = "default";
 
 inline constexpr std::string_view kMailPluginManifest = R"json({
   "id": "cppwiki.mail",
@@ -37,7 +40,8 @@ inline constexpr std::string_view kMailPluginManifest = R"json({
   ],
   "permissions": {
     "documents": {
-      "read": ["calendarEvent", "clientProfile", "colleagueProfile", "colleagueGroup"]
+      "read": ["calendarEvent", "clientProfile", "colleagueProfile", "colleagueGroup"],
+      "write": ["calendarEvent"]
     },
     "filesystem": ["plugin-data"]
   }

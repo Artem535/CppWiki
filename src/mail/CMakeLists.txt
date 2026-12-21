@@ -8,6 +8,8 @@ add_library(cppwiki_mail STATIC
         mail_invitation.h
         mail_outbox.cc
         mail_outbox.h
+        ews_calendar_sync.cc
+        ews_calendar_sync.h
         ews_transport.cc
         ews_transport.h
 )

@@ -100,6 +100,7 @@ class SettingsDialog final : public QDialog {
   oclero::qlementine::LineEdit* mail_ews_username_edit_ = nullptr;
   QComboBox* mail_ews_auth_combo_ = nullptr;
   oclero::qlementine::LineEdit* mail_ews_password_edit_ = nullptr;
+  oclero::qlementine::LineEdit* mail_calendar_workspace_edit_ = nullptr;
   plugins::PluginHost* plugin_host_ = nullptr;
   std::unique_ptr<auth::KeychainCredentials> outline_credentials_;
   std::unique_ptr<auth::KeychainCredentials> mail_credentials_;

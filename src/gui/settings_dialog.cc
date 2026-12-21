@@ -550,6 +550,14 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent,
   mail_ews_password_edit_->setEchoMode(QLineEdit::Password);
   mail_ews_password_edit_->setPlaceholderText(QStringLiteral("EWS password"));
   mail_form_layout->addRow(QStringLiteral("EWS password"), mail_ews_password_edit_);
+  mail_calendar_workspace_edit_ = new oclero::qlementine::LineEdit(mail_page);
+  mail_calendar_workspace_edit_->setObjectName(QStringLiteral("mailCalendarWorkspace"));
+  mail_calendar_workspace_edit_->setText(
+      outline_settings
+          .value(ToQString(plugins::kMailCalendarWorkspaceSettingsKey),
+                 ToQString(plugins::kMailCalendarWorkspaceDefault))
+          .toString());
+  mail_form_layout->addRow(QStringLiteral("Calendar workspace"), mail_calendar_workspace_edit_);
   mail_credentials_ =
       std::make_unique<auth::KeychainCredentials>(ToQString(constants::kApplicationName));
   const auto existing_ews_password =
@@ -561,7 +569,8 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent,
   auto* mail_hint = new QLabel(
       QStringLiteral("The EWS password is stored in the OS keychain. Changing the EWS URL host "
                      "requires an application restart so the plugin manifest can allow it. The "
-                     "authenticated Exchange account is the sender of queued invitations."),
+                     "authenticated Exchange account is the sender of queued invitations. The "
+                     "calendar workspace for imported events should match Settings -> Calendar."),
       mail_page);
   mail_hint->setWordWrap(true);
   mail_form_layout->addRow(QString(), mail_hint);
@@ -668,6 +677,12 @@ void SettingsDialog::AcceptAndSave() {
                               mail_ews_username_edit_->text().trimmed());
     outline_settings.setValue(ToQString(plugins::kMailEwsAuthSettingsKey),
                               mail_ews_auth_combo_->currentData().toString());
+    auto mail_calendar_workspace = mail_calendar_workspace_edit_->text().trimmed();
+    if (mail_calendar_workspace.isEmpty()) {
+      mail_calendar_workspace = ToQString(plugins::kMailCalendarWorkspaceDefault);
+    }
+    outline_settings.setValue(ToQString(plugins::kMailCalendarWorkspaceSettingsKey),
+                              mail_calendar_workspace);
     outline_settings.sync();
   }
   if (outline_credentials_) {
