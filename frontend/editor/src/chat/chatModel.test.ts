@@ -170,13 +170,25 @@ describe("chat model attachments", () => {
     });
   });
 
-  it("keeps encrypted attachments unplayable until decryption exists", () => {
+  it("keeps the encrypted attachment metadata for the browser decryptor", () => {
     const file = fakeEvent({
       id: "$encrypted",
       content: {
         body: "voice.ogg",
         msgtype: "m.audio",
-        file: { url: "mxc://example.com/encrypted" },
+        file: {
+          url: "mxc://example.com/encrypted",
+          key: {
+            kty: "oct",
+            alg: "A256CTR",
+            ext: true,
+            key_ops: ["encrypt", "decrypt"],
+            k: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          },
+          iv: "AAAAAAAAAAAAAAAAAAAAAA",
+          hashes: { sha256: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" },
+          v: "v2",
+        },
         filename: "voice.ogg",
         info: { mimetype: "audio/ogg", duration: 12_000 },
       },
@@ -195,7 +207,7 @@ describe("chat model attachments", () => {
       kind: "audio",
       filename: "voice.ogg",
       durationMs: 12_000,
-      sourceUrl: null,
+      sourceUrl: "mxc://example.com/encrypted?auth=1",
       encrypted: true,
     });
   });

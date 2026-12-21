@@ -333,3 +333,12 @@
   opacity: .45;
   cursor: default;
 }
+
+.media-status {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.media-status.error {
+  color: #ffb4b8;
+}

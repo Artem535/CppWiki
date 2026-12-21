@@ -703,7 +703,7 @@ export default function ChatApp() {
                                 </div>
                               ) : null}
                               {message.attachment ? (
-                                <MessageMedia media={message.attachment} />
+                                <MessageMedia media={message.attachment} client={clientRef.current} />
                               ) : (
                                 <div className="msg-text">{message.body}</div>
                               )}
@@ -852,7 +852,7 @@ export default function ChatApp() {
                         <span className="msg-time">{timeFor(openThreadParent.ts)}</span>
                       </div>
                       {openThreadParent.attachment ? (
-                        <MessageMedia media={openThreadParent.attachment} />
+                        <MessageMedia media={openThreadParent.attachment} client={clientRef.current} />
                       ) : (
                         <div className="msg-text">{openThreadParent.body}</div>
                       )}
@@ -878,7 +878,7 @@ export default function ChatApp() {
                           <span className="msg-time">{timeFor(reply.ts)}</span>
                         </div>
                         {reply.attachment ? (
-                          <MessageMedia media={reply.attachment} />
+                          <MessageMedia media={reply.attachment} client={clientRef.current} />
                         ) : (
                           <div className="msg-text">{reply.body}</div>
                         )}

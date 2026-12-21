@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import type { MatrixClient } from "matrix-js-sdk";
 import {
+  errorMessage,
   formatBytes,
   formatDuration,
   type AttachmentView,
   type ReactionView,
 } from "./chatModel";
+import { loadMatrixMediaObjectUrl } from "./matrixMedia";
 
 function FileIcon() {
   return (
@@ -64,7 +67,7 @@ function VoiceClip({ media }: { media: AttachmentView }) {
         <span className="voice-duration">{formatDuration(durationMs)}</span>
       </div>
       <div className="voice-caption">
-        {media.encrypted ? "Encrypted voice clip — decryption pending" : "Voice clip"}
+        Voice clip
       </div>
       {media.sourceUrl ? (
         <audio
@@ -111,18 +114,81 @@ function FileCard({ media }: { media: AttachmentView }) {
   return <div className="file-card">{body}</div>;
 }
 
-export function MessageMedia({ media }: { media: AttachmentView }) {
-  if (media.kind === "audio") {
-    return <VoiceClip media={media} />;
+function useResolvedMediaUrl(
+  client: MatrixClient | null,
+  media: AttachmentView,
+): { url: string | null; loading: boolean; error: string } {
+  const [url, setUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setUrl(null);
+    setLoading(true);
+    setError("");
+    if (!client) {
+      setLoading(false);
+      setError("The Matrix session is not ready.");
+      return;
+    }
+
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    void loadMatrixMediaObjectUrl(client, media)
+      .then((resolvedUrl) => {
+        if (cancelled) {
+          URL.revokeObjectURL(resolvedUrl);
+          return;
+        }
+        objectUrl = resolvedUrl;
+        setUrl(resolvedUrl);
+        setLoading(false);
+      })
+      .catch((loadError: unknown) => {
+        if (!cancelled) {
+          setError(errorMessage(loadError));
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [client, media.sourceUrl, media.encrypted, media.encryptedFile, media.mimetype]);
+
+  return { url, loading, error };
+}
+
+export function MessageMedia({
+  media,
+  client,
+}: {
+  media: AttachmentView;
+  client: MatrixClient | null;
+}) {
+  const resolved = useResolvedMediaUrl(client, media);
+  if (resolved.loading) {
+    return <div className="media-status">Loading attachment…</div>;
   }
-  if (media.kind === "image" && media.sourceUrl) {
+  if (resolved.error || !resolved.url) {
+    return <div className="media-status error">Could not load attachment: {resolved.error || "no media URL"}</div>;
+  }
+
+  const resolvedMedia: AttachmentView = { ...media, sourceUrl: resolved.url };
+  if (media.kind === "audio") {
+    return <VoiceClip media={resolvedMedia} />;
+  }
+  if (media.kind === "image") {
     return (
-      <a className="image-link" href={media.sourceUrl} target="_blank" rel="noreferrer">
-        <img className="image-preview" src={media.sourceUrl} alt={media.filename} loading="lazy" />
+      <a className="image-link" href={resolved.url} target="_blank" rel="noreferrer">
+        <img className="image-preview" src={resolved.url} alt={media.filename} loading="lazy" />
       </a>
     );
   }
-  return <FileCard media={media} />;
+  return <FileCard media={resolvedMedia} />;
 }
 
 export function Reactions({

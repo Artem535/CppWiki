@@ -6,6 +6,7 @@ import {
   type Room,
   type Thread,
 } from "matrix-js-sdk";
+import type { EncryptedAttachment } from "./matrixMedia";
 
 const AVATAR_COLORS = ["#4c9d7a", "#d06565", "#9b6bd6", "#b274c9", "#4f7cff", "#c58b4a"];
 
@@ -24,6 +25,7 @@ export type AttachmentView = {
   mimetype?: string;
   sourceUrl: string | null;
   encrypted: boolean;
+  encryptedFile?: EncryptedAttachment;
 };
 
 export type ThreadParticipant = {
@@ -57,7 +59,7 @@ type RawMessageContent = {
   msgtype?: string;
   url?: string;
   filename?: string;
-  file?: { url?: string };
+  file?: EncryptedAttachment;
   info?: {
     mimetype?: string;
     size?: number;
@@ -270,11 +272,12 @@ export function collectMessages(
         durationMs: content.info?.duration,
         mimetype: content.info?.mimetype,
         sourceUrl:
-          !encrypted && mxcUrl && client
+          mxcUrl && client
             ? (client.mxcUrlToHttp(mxcUrl, undefined, undefined, undefined, false, true, true) ??
               null)
             : null,
         encrypted,
+        encryptedFile: content.file,
       };
     }
 
