@@ -18,7 +18,8 @@ namespace cppwiki::plugins::mail {
 
 class MailView final : public QWidget {
  public:
-  explicit MailView(cppwiki::plugins::IPluginContext& context, QWidget* parent = nullptr);
+  MailView(cppwiki::plugins::IPluginContext& context, std::vector<std::string> ews_allowed_hosts,
+           QWidget* parent = nullptr);
   ~MailView() override;
 
  private:
@@ -35,12 +36,14 @@ class MailView final : public QWidget {
   void CopyOutboxIcs();
   void SaveOutboxIcs();
   void DeleteOutbox();
+  void SendQueuedInvitations();
   [[nodiscard]] auto SelectedEvent() const -> const EventEntry*;
   [[nodiscard]] auto SelectedOutbox() const -> const cppwiki::mail::MailOutboxEntry*;
   [[nodiscard]] auto OutboxPath() const -> std::filesystem::path;
   void ShowError(const std::string& error);
 
   cppwiki::plugins::IPluginContext& context_;
+  std::vector<std::string> ews_allowed_hosts_;
   std::vector<EventEntry> events_;
   std::vector<cppwiki::calendar::ClientProfileEntry> clients_;
   std::vector<cppwiki::calendar::ColleagueProfileEntry> colleagues_;

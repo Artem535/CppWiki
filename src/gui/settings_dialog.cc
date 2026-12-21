@@ -3,6 +3,7 @@
 #include <QAction>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
@@ -517,9 +518,50 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent,
   mail_organizer_email_edit_->setText(
       outline_settings.value(ToQString(plugins::kMailOrganizerEmailSettingsKey)).toString());
   mail_form_layout->addRow(QStringLiteral("Organizer email"), mail_organizer_email_edit_);
+
+  mail_ews_url_edit_ = new oclero::qlementine::LineEdit(mail_page);
+  mail_ews_url_edit_->setObjectName(QStringLiteral("mailEwsUrl"));
+  mail_ews_url_edit_->setPlaceholderText(
+      QStringLiteral("https://exchange.example.com/EWS/Exchange.asmx"));
+  mail_ews_url_edit_->setText(
+      outline_settings.value(ToQString(plugins::kMailEwsUrlSettingsKey)).toString());
+  mail_form_layout->addRow(QStringLiteral("EWS URL"), mail_ews_url_edit_);
+  mail_ews_domain_edit_ = new oclero::qlementine::LineEdit(mail_page);
+  mail_ews_domain_edit_->setObjectName(QStringLiteral("mailEwsDomain"));
+  mail_ews_domain_edit_->setText(
+      outline_settings.value(ToQString(plugins::kMailEwsDomainSettingsKey)).toString());
+  mail_form_layout->addRow(QStringLiteral("EWS domain"), mail_ews_domain_edit_);
+  mail_ews_username_edit_ = new oclero::qlementine::LineEdit(mail_page);
+  mail_ews_username_edit_->setObjectName(QStringLiteral("mailEwsUsername"));
+  mail_ews_username_edit_->setText(
+      outline_settings.value(ToQString(plugins::kMailEwsUsernameSettingsKey)).toString());
+  mail_form_layout->addRow(QStringLiteral("EWS username"), mail_ews_username_edit_);
+  mail_ews_auth_combo_ = new QComboBox(mail_page);
+  mail_ews_auth_combo_->setObjectName(QStringLiteral("mailEwsAuth"));
+  mail_ews_auth_combo_->addItem(QStringLiteral("NTLM"), QStringLiteral("ntlm"));
+  mail_ews_auth_combo_->addItem(QStringLiteral("Basic"), QStringLiteral("basic"));
+  const auto auth_mode =
+      outline_settings.value(ToQString(plugins::kMailEwsAuthSettingsKey), QStringLiteral("ntlm"))
+          .toString();
+  mail_ews_auth_combo_->setCurrentIndex(auth_mode == QStringLiteral("basic") ? 1 : 0);
+  mail_form_layout->addRow(QStringLiteral("EWS auth"), mail_ews_auth_combo_);
+  mail_ews_password_edit_ = new oclero::qlementine::LineEdit(mail_page);
+  mail_ews_password_edit_->setObjectName(QStringLiteral("mailEwsPassword"));
+  mail_ews_password_edit_->setEchoMode(QLineEdit::Password);
+  mail_ews_password_edit_->setPlaceholderText(QStringLiteral("EWS password"));
+  mail_form_layout->addRow(QStringLiteral("EWS password"), mail_ews_password_edit_);
+  mail_credentials_ =
+      std::make_unique<auth::KeychainCredentials>(ToQString(constants::kApplicationName));
+  const auto existing_ews_password =
+      mail_credentials_->Acquire(std::string(plugins::kMailEwsPasswordCredentialId));
+  if (existing_ews_password) {
+    mail_ews_password_edit_->setText(QString::fromStdString(*existing_ews_password));
+  }
+
   auto* mail_hint = new QLabel(
-      QStringLiteral("Used as ORGANIZER in generated iCalendar invitations. EWS transport "
-                     "configuration will be added in the next slice."),
+      QStringLiteral("The EWS password is stored in the OS keychain. Changing the EWS URL host "
+                     "requires an application restart so the plugin manifest can allow it. The "
+                     "authenticated Exchange account is the sender of queued invitations."),
       mail_page);
   mail_hint->setWordWrap(true);
   mail_form_layout->addRow(QString(), mail_hint);
@@ -618,6 +660,14 @@ void SettingsDialog::AcceptAndSave() {
                               mail_organizer_name_edit_->text().trimmed());
     outline_settings.setValue(ToQString(plugins::kMailOrganizerEmailSettingsKey),
                               mail_organizer_email_edit_->text().trimmed());
+    outline_settings.setValue(ToQString(plugins::kMailEwsUrlSettingsKey),
+                              mail_ews_url_edit_->text().trimmed());
+    outline_settings.setValue(ToQString(plugins::kMailEwsDomainSettingsKey),
+                              mail_ews_domain_edit_->text().trimmed());
+    outline_settings.setValue(ToQString(plugins::kMailEwsUsernameSettingsKey),
+                              mail_ews_username_edit_->text().trimmed());
+    outline_settings.setValue(ToQString(plugins::kMailEwsAuthSettingsKey),
+                              mail_ews_auth_combo_->currentData().toString());
     outline_settings.sync();
   }
   if (outline_credentials_) {
@@ -630,6 +680,17 @@ void SettingsDialog::AcceptAndSave() {
       QMessageBox::warning(
           this, QStringLiteral("Outline token"),
           QStringLiteral("Could not update the Outline token in the OS keychain."));
+    }
+  }
+  if (mail_credentials_) {
+    const auto password = mail_ews_password_edit_->text().trimmed().toStdString();
+    const bool password_saved =
+        password.empty()
+            ? mail_credentials_->Clear(std::string(plugins::kMailEwsPasswordCredentialId))
+            : mail_credentials_->Save(std::string(plugins::kMailEwsPasswordCredentialId), password);
+    if (!password_saved) {
+      QMessageBox::warning(this, QStringLiteral("EWS password"),
+                           QStringLiteral("Could not update the EWS password in the OS keychain."));
     }
   }
   const auto api_key = ai_local_api_key_edit_->text().trimmed();

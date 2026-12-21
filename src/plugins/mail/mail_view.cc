@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "document/calendar_entities_schema.h"
+#include "mail/ews_transport.h"
 #include "mail/mail_invitation.h"
 #include "plugins/mail/mail_dialogs.h"
 
@@ -52,7 +53,9 @@ auto ParseGroup(std::string_view body, document::ColleagueGroupDocument* group, 
 
 }  // namespace
 
-MailView::MailView(IPluginContext& context, QWidget* parent) : QWidget(parent), context_(context) {
+MailView::MailView(IPluginContext& context, std::vector<std::string> ews_allowed_hosts,
+                   QWidget* parent)
+    : QWidget(parent), context_(context), ews_allowed_hosts_(std::move(ews_allowed_hosts)) {
   BuildUi();
   Reload();
 }
@@ -71,7 +74,8 @@ void MailView::BuildUi() {
   root->addWidget(title);
   auto* hint =
       new QLabel(QStringLiteral("Invitations are generated as iCalendar files and queued locally. "
-                                "EWS transport is the next slice."),
+                                "EWS on-prem transport sends the queued invitations when "
+                                "configured in Settings -> Mail."),
                  this);
   hint->setWordWrap(true);
   root->addWidget(hint);
@@ -107,10 +111,13 @@ void MailView::BuildUi() {
   save_button->setObjectName(QStringLiteral("mailSaveIcs"));
   auto* delete_button = new QPushButton(QStringLiteral("Delete"), this);
   delete_button->setObjectName(QStringLiteral("mailDeleteInvitation"));
+  auto* send_button = new QPushButton(QStringLiteral("Send queued via EWS"), this);
+  send_button->setObjectName(QStringLiteral("mailSendQueued"));
   outbox_buttons->addWidget(preview_button);
   outbox_buttons->addWidget(copy_button);
   outbox_buttons->addWidget(save_button);
   outbox_buttons->addWidget(delete_button);
+  outbox_buttons->addWidget(send_button);
   outbox_buttons->addStretch(1);
   outbox_panel->addLayout(outbox_buttons);
   panels->addLayout(outbox_panel, 1);
@@ -128,6 +135,7 @@ void MailView::BuildUi() {
   connect(copy_button, &QPushButton::clicked, this, [this] { CopyOutboxIcs(); });
   connect(save_button, &QPushButton::clicked, this, [this] { SaveOutboxIcs(); });
   connect(delete_button, &QPushButton::clicked, this, [this] { DeleteOutbox(); });
+  connect(send_button, &QPushButton::clicked, this, [this] { SendQueuedInvitations(); });
   connect(refresh_button, &QPushButton::clicked, this, [this] { Reload(); });
   connect(event_list_, &QListWidget::itemDoubleClicked, this,
           [this](QListWidgetItem*) { CreateInvitation(); });
@@ -298,6 +306,32 @@ void MailView::SaveOutboxIcs() {
     return;
   }
   file.write(entry->invitation.ics.data(), static_cast<qint64>(entry->invitation.ics.size()));
+}
+
+void MailView::SendQueuedInvitations() {
+  cppwiki::mail::MailOutbox outbox(OutboxPath());
+  cppwiki::mail::EwsConfig config;
+  config.url = context_.Settings().Get("ews_url").value_or(std::string());
+  config.domain = context_.Settings().Get("ews_domain").value_or(std::string());
+  config.username = context_.Settings().Get("ews_username").value_or(std::string());
+  config.auth = context_.Settings().Get("ews_auth").value_or(std::string("ntlm"));
+  config.password = context_.Credentials().Acquire("ews-password").value_or(std::string());
+  config.allowed_hosts = ews_allowed_hosts_;
+
+  int sent = 0;
+  int failed = 0;
+  std::string error;
+  if (!cppwiki::mail::SendQueuedEwsInvitations(config, outbox, &sent, &failed, &error)) {
+    ShowError(error);
+    return;
+  }
+  Reload();
+  if (sent == 0 && failed == 0) {
+    status_label_->setText(QStringLiteral("No queued invitations to send."));
+  } else {
+    status_label_->setText(
+        QStringLiteral("EWS send finished: %1 sent, %2 failed.").arg(sent).arg(failed));
+  }
 }
 
 void MailView::DeleteOutbox() {

@@ -2,7 +2,9 @@
 #define CPPWIKI_SRC_PLUGINS_MAIL_MAIL_PLUGIN_H_
 
 #include <memory>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "plugins/api/plugin.h"
 #include "plugins/api/ui.h"
@@ -17,6 +19,11 @@ inline constexpr std::string_view kMailOrganizerNameSettingsKey =
     "plugin.cppwiki.mail.organizer_name";
 inline constexpr std::string_view kMailOrganizerEmailSettingsKey =
     "plugin.cppwiki.mail.organizer_email";
+inline constexpr std::string_view kMailEwsUrlSettingsKey = "plugin.cppwiki.mail.ews_url";
+inline constexpr std::string_view kMailEwsDomainSettingsKey = "plugin.cppwiki.mail.ews_domain";
+inline constexpr std::string_view kMailEwsUsernameSettingsKey = "plugin.cppwiki.mail.ews_username";
+inline constexpr std::string_view kMailEwsAuthSettingsKey = "plugin.cppwiki.mail.ews_auth";
+inline constexpr std::string_view kMailEwsPasswordCredentialId = "ews-password";
 
 inline constexpr std::string_view kMailPluginManifest = R"json({
   "id": "cppwiki.mail",
@@ -36,11 +43,16 @@ inline constexpr std::string_view kMailPluginManifest = R"json({
   }
 })json";
 
-// Tier A mail plugin core. It consumes calendar documents and plugin-data storage only; the
-// EWS transport adapter is a later slice that will add network/credential permissions.
+// The EWS URL host is read from settings at application startup and added to the manifest's
+// network allowlist. ews-cpp uses libcurl, so the adapter also rechecks the current URL host
+// against this runtime list before each send. An EWS host change needs an application restart.
+[[nodiscard]] auto MakeMailPluginManifest(const std::vector<std::string>& ews_hosts) -> std::string;
+
+// Tier A mail plugin. It consumes calendar documents, plugin-data storage and, when configured,
+// the EWS endpoint/password through the manifest's dynamic network/credential permissions.
 class MailPlugin final : public IViewPlugin {
  public:
-  MailPlugin() = default;
+  explicit MailPlugin(std::vector<std::string> ews_allowed_hosts);
   MailPlugin(const MailPlugin&) = delete;
   auto operator=(const MailPlugin&) -> MailPlugin& = delete;
   ~MailPlugin() override = default;
@@ -51,9 +63,12 @@ class MailPlugin final : public IViewPlugin {
 
  private:
   IPluginContext* context_ = nullptr;
+  std::vector<std::string> ews_allowed_hosts_;
 };
 
-[[nodiscard]] auto RegisterMailPlugin(PluginHost& host) -> std::string;
+[[nodiscard]] auto RegisterMailPlugin(PluginHost& host,
+                                      std::vector<std::string> ews_allowed_hosts = {})
+    -> std::string;
 
 }  // namespace cppwiki::plugins
 
