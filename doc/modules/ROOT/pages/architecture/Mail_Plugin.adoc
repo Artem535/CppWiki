@@ -39,8 +39,9 @@ draft message, attach `invitation.ics`, send it, update outbox statuses.
 local conflict/deletion policy and `plugin-data/ews_calendar_state.json`.
 
 |`src/plugins/mail/` |`cppwiki_plugin_mail`
-|Tier A `cppwiki.mail` view plugin: native Mail rail mode, event list, invitation preview,
-copy/save/queue actions, outbox list, EWS batch send and Exchange calendar sync.
+|Tier A `cppwiki.mail` view plugin: React Mail page (`mail.html`) hosted in QWebEngine,
+`MailWebBridge` over QWebChannel, event/outbox lists, invitation preview, copy/save/queue, EWS
+batch send and Exchange calendar sync.
 
 |`Settings -> Mail` |desktop
 |Organizer name/email, EWS URL/domain/username/auth, EWS password in the OS keychain, and the
@@ -132,25 +133,29 @@ document, so it is not currently in workspace backup/sync; this can be revisited
 
 == Mail view
 
-`cppwiki.mail` contributes a native `rail.mode` "Mail". The view loads all readable calendar
-events and contact documents, lists calendar events and queued invitations, and provides:
+`cppwiki.mail` contributes a `rail.mode` "Mail". Its native rail widget is a `PluginWebView`
+that loads the React page `frontend/editor/dist/mail.html` in QWebEngine and exposes the C++ logic
+through `MailWebBridge` (QWebChannel object `cppwikiMail`). The bridge returns compact JSON state
+and mutation results; the page re-fetches state after each action. The view lists calendar events
+and queued invitations and provides:
 
-* **Create invitation** — builds an invitation from the selected event, opens the preview dialog,
+* **Create invitation** — builds an invitation from the selected event, opens a web preview modal,
   and on *Queue invitation* writes it to the outbox. A missing organizer email is shown as a
   readable error pointing to `Settings -> Mail`.
-* **Preview** — reopens a queued invitation; **Copy .ics** and **Save .ics...** are available both
-  in the preview and on the selected outbox entry.
-* **Delete** — removes a queued invitation from the local outbox.
+* **Preview** — reopens a queued invitation; **Copy .ics** and **Save .ics...** are available in the
+  preview. The C++ bridge owns the clipboard and native save dialog.
+* **Delete** — removes a queued invitation from the local outbox after an in-page confirmation.
 * **Send queued via EWS** — validates the EWS URL/host allowlist and credentials, sends every
   non-`sent` invitation, updates the outbox statuses and shows sent/failed counts.
 * **Sync Exchange calendar** — runs a one-way sync of the default Exchange calendar folder into the
   configured local calendar workspace and shows imported/updated/removed/skipped/conflict counts.
 * **Refresh** — rereads events/contacts and the outbox.
 
-The shell exposes the native view through `UiRegistry::Activate` and
-`app::PluginViewContext`; if the plugin is absent, the Mail mode shows a readable "not available"
-state. The invitation preview is read-only; subject/body editing and recipient editing are
-follow-ups.
+The shell exposes the rail view through `UiRegistry::Activate` and `app::PluginViewContext`; the
+plugin view context supplies the Vite asset directory. If the plugin is absent, the Mail mode shows
+a readable "not available" state; if the web bundle is missing, the web view renders a build
+instruction fallback. The invitation preview is read-only; subject/body editing and recipient
+editing are follow-ups.
 
 == EWS invitation transport
 
@@ -219,7 +224,8 @@ occurrences are follow-ups.
   RRULE/EXDATE/UNTIL, organizer and recipient errors, outbox round-trip, status update, removal and
   corrupt-file handling.
 * `cppwiki_mail_plugin_tests` — manifest registration, dynamic EWS host/credential manifest,
-  native Mail view activation, event/outbox lists and the EWS batch-send action.
+  `MailWebBridge` event/outbox/invitation state and queue/preview/delete flow, and plugin
+  registration/start.
 * `cppwiki_ews_transport_tests` — config/host validation and an in-process local EWS SOAP stub:
   CreateItem/CreateAttachment/SendItem, subject/recipient/ICS attachment checks, and outbox status
   becoming `sent`.

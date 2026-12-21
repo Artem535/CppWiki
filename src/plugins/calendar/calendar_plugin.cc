@@ -4,8 +4,9 @@
 #include <memory>
 #include <string>
 
-#include "plugins/calendar/calendar_view.h"
+#include "plugins/calendar/calendar_web_bridge.h"
 #include "plugins/host.h"
+#include "plugins/web_view.h"
 
 namespace cppwiki::plugins {
 
@@ -23,7 +24,10 @@ auto CalendarPlugin::CreateView(IViewContext& context) -> QWidget* {
   if (context_ == nullptr) {
     return nullptr;
   }
-  return new calendar::CalendarView(*context_);
+  auto* bridge = new calendar::CalendarWebBridge(context_->Documents(), context_->Settings());
+  return new PluginWebView(QString::fromStdString(context.WebAssetDirectory()),
+                           QStringLiteral("calendar.html"), bridge,
+                           QStringLiteral("cppwikiCalendar"));
 }
 
 auto RegisterCalendarPlugin(PluginHost& host) -> std::string {

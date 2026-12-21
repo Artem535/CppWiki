@@ -25,6 +25,12 @@ class IViewContext {
   // Resolves a host theme token (color, spacing, font role) by name; empty when unknown.
   [[nodiscard]] virtual auto ThemeToken(std::string_view name) const -> std::string = 0;
 
+  // Directory containing the host's built web assets (the Vite dist directory). Web plugin
+  // views resolve their HTML entry points there; empty means web assets are unavailable.
+  [[nodiscard]] virtual auto WebAssetDirectory() const -> std::string {
+    return {};
+  }
+
   // Asks the host to run a platform command ("open-document", "run-search", ...). Returns
   // false when the command or its scope is not available to this plugin.
   virtual auto RunCommand(std::string_view command, std::string_view argument) -> bool = 0;

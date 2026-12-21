@@ -1,13 +1,11 @@
-# Mail plugin core (issue #295): native Mail rail view over the calendar domain and the local
-# libical-backed invitation outbox.
+# Mail plugin (issue #295/#307): web Mail rail view over the calendar domain, the local
+# libical-backed invitation outbox and EWS transport.
 
 add_library(cppwiki_plugin_mail STATIC
-        mail_dialogs.cc
-        mail_dialogs.h
         mail_plugin.cc
         mail_plugin.h
-        mail_view.cc
-        mail_view.h
+        mail_web_bridge.cc
+        mail_web_bridge.h
 )
 
 target_include_directories(cppwiki_plugin_mail
@@ -20,6 +18,7 @@ target_link_libraries(cppwiki_plugin_mail
         cppwiki_mail
         cppwiki_calendar
         cppwiki_plugins
+        cppwiki_plugins_web
         cppwiki_document
         Qt6::Widgets
 )

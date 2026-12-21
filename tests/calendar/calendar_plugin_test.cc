@@ -2,21 +2,23 @@
 
 #include <QApplication>
 #include <QDate>
-#include <QLabel>
-#include <QTableWidget>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTextBrowser>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
 #include "calendar/calendar_service.h"
 #include "document/document_kind_registry.h"
-#include "plugins/api/ui.h"
 #include "plugins/calendar/calendar_document_viewer.h"
-#include "plugins/calendar/calendar_view.h"
+#include "plugins/calendar/calendar_web_bridge.h"
 #include "plugins/executor.h"
 #include "plugins/host.h"
 #include "plugins/manifest.h"
@@ -38,24 +40,24 @@ void Require(bool condition, std::string_view message) {
   }
 }
 
-class TestViewContext final : public plugins::IViewContext {
+class TestSettings final : public plugins::IPluginSettings {
  public:
-  [[nodiscard]] auto PluginId() const -> std::string_view override {
-    return "cppwiki.calendar";
+  auto Get(std::string_view key) -> std::optional<std::string> override {
+    const auto found = values_.find(std::string(key));
+    return found == values_.end() ? std::nullopt : std::optional<std::string>(found->second);
   }
-  [[nodiscard]] auto ContributionId() const -> std::string_view override {
-    return "calendar";
+  auto Set(std::string_view key, std::string_view value) -> bool override {
+    values_[std::string(key)] = std::string(value);
+    return true;
   }
-  [[nodiscard]] auto ThemeToken(std::string_view) const -> std::string override {
-    return {};
-  }
-  auto RunCommand(std::string_view, std::string_view) -> bool override {
-    return false;
-  }
-  auto SetSurface(const plugins::SurfaceNode&) -> bool override {
-    return false;
-  }
+
+ private:
+  std::map<std::string, std::string> values_;
 };
+
+auto ParseObject(const QString& json) -> QJsonObject {
+  return QJsonDocument::fromJson(json.toUtf8()).object();
+}
 
 auto MakeRepository(std::string_view name) -> std::shared_ptr<storage::FileDocumentRepository> {
   const auto directory = std::filesystem::temp_directory_path() / std::string(name);
@@ -85,8 +87,8 @@ void TestManifest() {
           "the calendar plugin should not receive network or credential access");
 }
 
-void TestPluginActivatesCalendarViewWithEvent() {
-  const auto repository = MakeRepository("cppwiki-calendar-plugin-view-test");
+void TestCalendarWebBridgeStateAndEventCreation() {
+  const auto repository = MakeRepository("cppwiki-calendar-web-bridge-test");
   storage::RepositoryDocumentAccess access(repository);
   calendar::CalendarService service(access, "default");
   std::string error;
@@ -96,17 +98,73 @@ void TestPluginActivatesCalendarViewWithEvent() {
   const auto client_id = service.CreateClient(client, &error);
   Require(client_id.has_value(), "the client should be created: " + error);
 
+  document::ColleagueProfileDocument colleague;
+  colleague.name = "Bob";
+  const auto colleague_id = service.CreateColleague(colleague, &error);
+  Require(colleague_id.has_value(), "the colleague should be created: " + error);
+
+  document::ColleagueGroupDocument group;
+  group.name = "Team";
+  group.member_ids = {*colleague_id};
+  const auto group_id = service.CreateGroup(group, &error);
+  Require(group_id.has_value(), "the group should be created: " + error);
+
   document::CalendarEventDocument event;
-  event.title = "Plugin calendar event";
-  event.description = "Visible in the calendar month grid";
+  event.title = "Web calendar event";
+  event.description = "Visible in the web calendar grid";
   event.kind = document::CalendarEventKind::kWork;
   const auto today = QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")).toStdString();
   event.start = today + "T09:00:00";
   event.end = today + "T10:00:00";
-  event.participants = {{.type = document::CalendarParticipantType::kClient, .id = *client_id}};
-  Require(service.CreateEvent(event, &error).has_value(),
-          "the calendar event should be created: " + error);
+  event.participants = {{.type = document::CalendarParticipantType::kGroup, .id = *group_id}};
+  Require(service.CreateEvent(event, &error).has_value(), "the event should be created: " + error);
 
+  TestSettings settings;
+  gui_calendar::CalendarWebBridge bridge(access, settings);
+  const auto state = ParseObject(bridge.getState());
+  Require(state.value(QStringLiteral("ok")).toBool(), "the calendar bridge state should succeed");
+  Require(state.value(QStringLiteral("days")).toArray().size() == 42,
+          "the calendar bridge should return a six-week grid");
+  Require(state.value(QStringLiteral("clients")).toArray().size() == 1 &&
+              state.value(QStringLiteral("colleagues")).toArray().size() == 1 &&
+              state.value(QStringLiteral("groups")).toArray().size() == 1,
+          "the calendar bridge should include the contact lists");
+  bool found = false;
+  for (const auto& day : state.value(QStringLiteral("days")).toArray()) {
+    for (const auto& occurrence : day.toObject().value(QStringLiteral("occurrences")).toArray()) {
+      if (occurrence.toObject().value(QStringLiteral("title")).toString() ==
+          QStringLiteral("Web calendar event")) {
+        found = true;
+        Require(occurrence.toObject()
+                    .value(QStringLiteral("participants"))
+                    .toString()
+                    .contains(QStringLiteral("Team")),
+                "a group participant should be summarized in the occurrence");
+      }
+    }
+  }
+  Require(found, "the calendar month grid should contain the event title");
+
+  const auto template_result = ParseObject(bridge.newEvent());
+  Require(template_result.value(QStringLiteral("ok")).toBool(),
+          "the bridge should provide a new-event template");
+  auto created_event = template_result.value(QStringLiteral("event")).toObject();
+  created_event.insert(QStringLiteral("title"), QStringLiteral("Bridge-created event"));
+  const auto created = ParseObject(bridge.createEvent(
+      QString::fromUtf8(QJsonDocument(created_event).toJson(QJsonDocument::Compact))));
+  Require(created.value(QStringLiteral("ok")).toBool() &&
+              !created.value(QStringLiteral("id")).toString().isEmpty(),
+          "creating an event through the bridge should succeed");
+  Require(ParseObject(bridge.getState())
+              .value(QStringLiteral("summary"))
+              .toString()
+              .startsWith(QStringLiteral("2 event document(s)")),
+          "the created event should be visible in the next bridge state");
+}
+
+void TestCalendarPluginRegistersAndStarts() {
+  const auto repository = MakeRepository("cppwiki-calendar-plugin-register-test");
+  storage::RepositoryDocumentAccess access(repository);
   plugins::InlineExecutor executor;
   plugins::PlatformServices services;
   services.documents = &access;
@@ -116,36 +174,6 @@ void TestPluginActivatesCalendarViewWithEvent() {
   host.StartAll();
   Require(host.State(plugins::kCalendarPluginId) == plugins::PluginState::kStarted,
           "the calendar plugin should start");
-
-  TestViewContext context;
-  Require(
-      host.Ui().Activate(plugins::kCalendarPluginId, plugins::kCalendarRailContributionId, context),
-      "the calendar native view should activate");
-  const auto* record =
-      host.Ui().Find(plugins::kCalendarPluginId, plugins::kCalendarRailContributionId);
-  Require(record != nullptr && record->view != nullptr,
-          "activation should create the native calendar view");
-  auto* view = dynamic_cast<gui_calendar::CalendarView*>(record->view);
-  Require(view != nullptr && view->CurrentMonth().isValid(),
-          "the native view should be a CalendarView with an initial month");
-
-  auto* month_label = view->findChild<QLabel*>(QStringLiteral("calendarMonthLabel"));
-  Require(month_label != nullptr && !month_label->text().isEmpty(),
-          "the calendar view should show the month label");
-  auto* grid = view->findChild<QTableWidget*>(QStringLiteral("calendarMonthGrid"));
-  Require(grid != nullptr && grid->rowCount() == 6 && grid->columnCount() == 7,
-          "the calendar view should build a six-week month grid");
-  bool found = false;
-  for (int row = 0; row < grid->rowCount() && !found; ++row) {
-    for (int column = 0; column < grid->columnCount(); ++column) {
-      const auto* item = grid->item(row, column);
-      if (item != nullptr && item->text().contains(QStringLiteral("Plugin calendar event"))) {
-        found = true;
-        break;
-      }
-    }
-  }
-  Require(found, "the month grid should display the event title");
   host.StopAll();
 }
 
@@ -178,11 +206,12 @@ void TestReadOnlyDocumentViewer() {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char* argv[]) {
   qputenv("QT_QPA_PLATFORM", QByteArray("offscreen"));
   QApplication application(argc, argv);
   TestManifest();
-  TestPluginActivatesCalendarViewWithEvent();
+  TestCalendarWebBridgeStateAndEventCreation();
+  TestCalendarPluginRegistersAndStarts();
   TestReadOnlyDocumentViewerRegistration();
   TestReadOnlyDocumentViewer();
   std::cout << "calendar plugin tests passed\n";

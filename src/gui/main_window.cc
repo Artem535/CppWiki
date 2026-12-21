@@ -808,7 +808,7 @@ void MainWindow::EnsureCalendarView() {
   }
   calendar_view_context_ = std::make_unique<app::PluginViewContext>(
       std::string(plugins::kCalendarPluginId), std::string(plugins::kCalendarRailContributionId),
-      &host.Ui());
+      &host.Ui(), context_->settings.EditorDistDirectory().toStdString());
   if (!host.Ui().Activate(plugins::kCalendarPluginId, plugins::kCalendarRailContributionId,
                           *calendar_view_context_)) {
     return;
@@ -842,7 +842,7 @@ void MainWindow::EnsureMailView() {
   }
   mail_view_context_ = std::make_unique<app::PluginViewContext>(
       std::string(plugins::kMailPluginId), std::string(plugins::kMailRailContributionId),
-      &host.Ui());
+      &host.Ui(), context_->settings.EditorDistDirectory().toStdString());
   if (!host.Ui().Activate(plugins::kMailPluginId, plugins::kMailRailContributionId,
                           *mail_view_context_)) {
     return;
