@@ -38,6 +38,10 @@ draft message, attach `invitation.ics`, send it, update outbox statuses.
 |One-way Exchange calendar sync: `SyncFolderItems` cursor, `GetItem`, mapping to `calendarEvent`,
 local conflict/deletion policy and `plugin-data/ews_calendar_state.json`.
 
+|`src/plugins/web_view.*` |`cppwiki_plugins_web`
+|Shared QWebEngine host used by the Mail and Calendar plugin rail pages: QWebChannel setup,
+`qwebchannel.js` injection, local asset lookup and a readable missing-bundle fallback.
+
 |`src/plugins/mail/` |`cppwiki_plugin_mail`
 |Tier A `cppwiki.mail` view plugin: React Mail page (`mail.html`) hosted in QWebEngine,
 `MailWebBridge` over QWebChannel, event/outbox lists, invitation preview, copy/save/queue, EWS
@@ -180,8 +184,10 @@ from `Settings -> Mail`.
 
 EWS message sending deliberately uses the libical `.ics` attachment rather than mapping CppWiki
 recurrence to Exchange `CalendarItem` recurrence, so recurring invitations are complete on the
-first send. The current Mail view batch send runs synchronously on the UI thread; moving it to a
-worker with progress is a follow-up.
+first send. The Mail bridge starts batch send and calendar sync on its thread pool (after a
+zero-delay timer so the page can paint first), emits `operationFinished` with the JSON result, and
+the page shows a blocking loading overlay with disabled controls until that result arrives. The UI
+stays responsive instead of freezing on the EWS request.
 
 == Exchange calendar sync
 
@@ -214,9 +220,10 @@ error without advancing the cursor or saving the new state. The state file is
 Imported events use deterministic local ids (`ews-<sha256 prefix>`) so the state can be rebuilt for
 new items, and the state map is the source of truth for updates/deletions. The default calendar
 workspace is configurable in `Settings -> Mail`; it should match the workspace selected in
-`Settings -> Calendar`. The current sync is manual and synchronous on the UI thread; periodic
-background sync, bidirectional updates, meeting responses, shared calendars and exception
-occurrences are follow-ups.
+`Settings -> Calendar`. The current sync is manual (exported asynchronously through
+`MailWebBridge::syncCalendar` and its `operationFinished` signal); periodic background sync,
+bidirectional updates, meeting responses, shared calendars and exception occurrences are
+follow-ups.
 
 == Tests and verification
 
