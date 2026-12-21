@@ -1,0 +1,724 @@
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ClientEvent,
+  EventType,
+  RoomEvent,
+  createClient,
+  type MatrixClient,
+  type Room,
+} from "matrix-js-sdk";
+import {
+  connectChatBridge,
+  type ChatBridgeClient,
+  type ChatSession,
+} from "./chatBridge";
+
+const AVATAR_COLORS = ["#4c9d7a", "#d06565", "#9b6bd6", "#b274c9", "#4f7cff", "#c58b4a"];
+
+type MessageView = {
+  id: string;
+  senderId: string;
+  senderName: string;
+  initials: string;
+  color: string;
+  body: string;
+  ts: number;
+  dayKey: string;
+  dayLabel: string;
+  own: boolean;
+  group: boolean;
+};
+
+function localPart(userId: string): string {
+  return userId.replace(/^@/, "").split(":")[0] || "user";
+}
+
+function initialsFor(name: string): string {
+  const parts = name.replace(/^@/, "").split(/[\s._-]+/).filter(Boolean);
+  if (parts.length === 0) {
+    return "?";
+  }
+  if (parts.length === 1) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+function colorFor(value: string): string {
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = (hash * 31 + value.charCodeAt(index)) % AVATAR_COLORS.length;
+  }
+  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+}
+
+function dayKeyFor(ts: number): string {
+  const date = new Date(ts);
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function dayLabelFor(ts: number): string {
+  const date = new Date(ts);
+  const today = new Date();
+  if (dayKeyFor(ts) === dayKeyFor(today.getTime())) {
+    return "Today";
+  }
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function timeFor(ts: number): string {
+  return new Date(ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+function readDirectRoomIds(client: MatrixClient): Set<string> {
+  const event = client.getAccountData(EventType.Direct);
+  const content = event?.getContent<Record<string, string[]>>();
+  const ids = new Set<string>();
+  if (content) {
+    for (const rooms of Object.values(content)) {
+      for (const roomId of rooms) {
+        ids.add(roomId);
+      }
+    }
+  }
+  return ids;
+}
+
+function collectMessages(room: Room, ownUserId: string): MessageView[] {
+  const messages: MessageView[] = [];
+  let previous: { senderId: string; ts: number } | null = null;
+
+  for (const [index, event] of room.getLiveTimeline().getEvents().entries()) {
+    if (event.getType() !== "m.room.message" || event.isRedacted()) {
+      continue;
+    }
+    const content = event.getContent<{ body?: string; msgtype?: string }>();
+    const body = content.body ?? "";
+    if (!body.trim()) {
+      continue;
+    }
+    const senderId = event.getSender();
+    if (!senderId) {
+      continue;
+    }
+    const ts = event.getTs();
+    const member = room.getMember(senderId);
+    const own = senderId === ownUserId;
+    const senderName = own ? "You" : (member?.name ?? localPart(senderId));
+    const group =
+      previous !== null &&
+      previous.senderId === senderId &&
+      dayKeyFor(previous.ts) === dayKeyFor(ts) &&
+      ts - previous.ts < 5 * 60 * 1000;
+
+    messages.push({
+      id: event.getId() ?? `${ts}-${index}`,
+      senderId,
+      senderName,
+      initials: own ? "Y" : initialsFor(senderName),
+      color: own ? "#9b6bd6" : colorFor(senderId),
+      body,
+      ts,
+      dayKey: dayKeyFor(ts),
+      dayLabel: dayLabelFor(ts),
+      own,
+      group,
+    });
+    previous = { senderId, ts };
+  }
+
+  return messages;
+}
+
+function SearchIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <circle cx="11" cy="11" r="8" />
+      <path d="m21 21-4.3-4.3" />
+    </svg>
+  );
+}
+
+function ComposeIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
+  );
+}
+
+function ThreadsIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z" />
+      <path d="M8 9h8" />
+      <path d="M8 13h5" />
+    </svg>
+  );
+}
+
+function HuddlesIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
+      <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3Z" />
+      <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3Z" />
+    </svg>
+  );
+}
+
+function DraftsIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
+  );
+}
+
+function PlusIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
+
+function HuddleIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
+      <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3Z" />
+      <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3Z" />
+    </svg>
+  );
+}
+
+function SendIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="m22 2-7 20-4-9-9-4Z" />
+      <path d="M22 2 11 13" />
+    </svg>
+  );
+}
+
+function MicIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+      <path d="M12 19v3" />
+    </svg>
+  );
+}
+
+function EmojiIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+      <path d="M9 9h.01" />
+      <path d="M15 9h.01" />
+    </svg>
+  );
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export default function ChatApp() {
+  const [session, setSession] = useState<ChatSession | null>(null);
+  const [waiting, setWaiting] = useState(true);
+  const [error, setError] = useState("");
+  const [cryptoWarning, setCryptoWarning] = useState("");
+  const [rooms, setRooms] = useState<Room[]>([]);
+  const [directRoomIds, setDirectRoomIds] = useState<Set<string>>(new Set());
+  const [activeRoomId, setActiveRoomId] = useState("");
+  const [joinedSynced, setJoinedSynced] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [search, setSearch] = useState("");
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [toast, setToast] = useState("");
+
+  const clientRef = useRef<MatrixClient | null>(null);
+  const messagesRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let disposed = false;
+    let bridge: ChatBridgeClient | null = null;
+    let cleanups: Array<() => void> = [];
+
+    connectChatBridge()
+      .then((connected) => {
+        if (disposed) {
+          return;
+        }
+        bridge = connected;
+        cleanups = [
+          connected.onSessionReady((ready) => {
+            if (disposed) {
+              return;
+            }
+            setWaiting(false);
+            setError("");
+            setSession(ready);
+          }),
+          connected.onSessionFailed((message) => {
+            if (disposed) {
+              return;
+            }
+            setWaiting(false);
+            setError(message);
+          }),
+          connected.onSessionCleared(() => {
+            if (disposed) {
+              return;
+            }
+            setSession(null);
+            setWaiting(false);
+            setError("Signed out of CppWiki. Sign in to CppWiki to open chat.");
+            setRooms([]);
+            setDirectRoomIds(new Set());
+            setActiveRoomId("");
+          }),
+        ];
+        bridge.requestSession();
+      })
+      .catch((connectionError: unknown) => {
+        if (!disposed) {
+          setWaiting(false);
+          setError(errorMessage(connectionError));
+        }
+      });
+
+    return () => {
+      disposed = true;
+      for (const cleanup of cleanups) {
+        cleanup();
+      }
+      cleanups = [];
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session) {
+      return;
+    }
+
+    let cancelled = false;
+    const client = createClient({
+      baseUrl: session.homeserver,
+      accessToken: session.accessToken,
+      userId: session.userId,
+      deviceId: session.deviceId,
+    });
+    clientRef.current = client;
+    setJoinedSynced(false);
+    setRooms([]);
+    setDirectRoomIds(new Set());
+
+    const handleUpdate = () => {
+      if (cancelled) {
+        return;
+      }
+      setRooms([...client.getRooms()]);
+      setDirectRoomIds(readDirectRoomIds(client));
+      setRevision((value) => value + 1);
+    };
+
+    const handleSync = (state: unknown) => {
+      if (cancelled) {
+        return;
+      }
+      if (String(state) === "PREPARED") {
+        setJoinedSynced(true);
+        handleUpdate();
+      }
+    };
+
+    const handleTimeline = () => handleUpdate();
+    client.on(ClientEvent.Sync, handleSync);
+    client.on(RoomEvent.Timeline, handleTimeline);
+    client.on(ClientEvent.Room, handleUpdate);
+
+    const start = async () => {
+      try {
+        await client.initRustCrypto({ useIndexedDB: true });
+      } catch (cryptoError: unknown) {
+        if (!cancelled) {
+          setCryptoWarning(errorMessage(cryptoError));
+        }
+      }
+      if (cancelled) {
+        return;
+      }
+      try {
+        await client.startClient({ initialSyncLimit: 20 });
+      } catch (startError: unknown) {
+        if (!cancelled) {
+          setError(errorMessage(startError));
+        }
+      }
+    };
+    void start();
+
+    return () => {
+      cancelled = true;
+      client.stopClient();
+      client.removeAllListeners();
+      if (clientRef.current === client) {
+        clientRef.current = null;
+      }
+    };
+  }, [session]);
+
+  const joinedRooms = useMemo(() => {
+    return rooms
+      .filter((room) => room.getMyMembership() === "join")
+      .sort((left, right) => {
+        const leftTs = left.getLastLiveEvent()?.getTs() ?? 0;
+        const rightTs = right.getLastLiveEvent()?.getTs() ?? 0;
+        return rightTs - leftTs;
+      });
+  }, [rooms, revision]);
+
+  useEffect(() => {
+    if (joinedRooms.length === 0) {
+      if (activeRoomId) {
+        setActiveRoomId("");
+      }
+      return;
+    }
+    if (!joinedRooms.some((room) => room.roomId === activeRoomId)) {
+      setActiveRoomId(joinedRooms[0].roomId);
+    }
+  }, [joinedRooms, activeRoomId]);
+
+  const activeRoom = joinedRooms.find((room) => room.roomId === activeRoomId) ?? null;
+  const activeMessages = useMemo(
+    () => (activeRoom && session ? collectMessages(activeRoom, session.userId) : []),
+    [activeRoom, session, revision],
+  );
+
+  useEffect(() => {
+    const element = messagesRef.current;
+    if (element) {
+      element.scrollTop = element.scrollHeight;
+    }
+  }, [activeRoomId, activeMessages.length]);
+
+  useEffect(() => {
+    if (!toast) {
+      return;
+    }
+    const timeout = window.setTimeout(() => setToast(""), 2400);
+    return () => window.clearTimeout(timeout);
+  }, [toast]);
+
+  const query = search.trim().toLowerCase();
+  const channelRooms = joinedRooms.filter(
+    (room) => !directRoomIds.has(room.roomId) && room.name.toLowerCase().includes(query),
+  );
+  const dmRooms = joinedRooms.filter(
+    (room) => directRoomIds.has(room.roomId) && room.name.toLowerCase().includes(query),
+  );
+
+  const notify = (message: string) => setToast(message);
+
+  const sendDraft = async () => {
+    const client = clientRef.current;
+    const text = draft.trim();
+    if (!client || !activeRoom || !text || sending) {
+      return;
+    }
+    setSending(true);
+    try {
+      await client.sendTextMessage(activeRoom.roomId, text);
+      setDraft("");
+    } catch (sendError: unknown) {
+      notify(`Could not send: ${errorMessage(sendError)}`);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  if (!session) {
+    return (
+      <div className="app">
+        <div className="auth">
+          <div className="auth-card">
+            <h1>Chat</h1>
+            <p className="auth-copy">
+              Your CppWiki login opens Matrix automatically. There is no separate chat password.
+            </p>
+            <div className="auth-status">
+              {error || (waiting ? "Connecting your CppWiki session…" : "Sign in to CppWiki, then return to Chat.")}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const userName = localPart(session.userId);
+  const activeIsDirect = activeRoom ? directRoomIds.has(activeRoom.roomId) : false;
+  const activeMembers = activeRoom ? activeRoom.getJoinedMembers() : [];
+
+  return (
+    <div className="app">
+      <div className="slack">
+        <aside className="sidebar">
+          <div className="ws-head">
+            <span className="ws-avatar">C</span>
+            <span className="ws-name">CppWiki</span>
+            <button className="ws-compose" type="button" title="New message" onClick={() => notify("Starting a new conversation — next slice")}>
+              <ComposeIcon />
+            </button>
+          </div>
+          <div className="ws-search">
+            <SearchIcon />
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search CppWiki"
+              aria-label="Search rooms"
+            />
+          </div>
+          <div className="sidebar-scroll">
+            <nav className="side-nav">
+              <button className="nav-row" type="button" onClick={() => notify("Threads — next slice")}>
+                <ThreadsIcon />
+                <span className="nav-label">Threads</span>
+              </button>
+              <button className="nav-row" type="button" onClick={() => notify("Huddles will use CppWiki's LiveKit meeting service — next slice")}>
+                <HuddlesIcon />
+                <span className="nav-label">Huddles</span>
+              </button>
+              <button className="nav-row" type="button" onClick={() => notify("Drafts & sent — next slice")}>
+                <DraftsIcon />
+                <span className="nav-label">Drafts &amp; sent</span>
+              </button>
+            </nav>
+            <div className="side-section">
+              <div className="section-head">
+                Channels
+                <button className="plus" type="button" onClick={() => notify("Creating a channel — next slice")}>
+                  <PlusIcon />
+                </button>
+              </div>
+              <div>
+                {channelRooms.map((room) => {
+                  const active = room.roomId === activeRoomId;
+                  const unread = !active && room.getUnreadNotificationCount() > 0;
+                  return (
+                    <button
+                      key={room.roomId}
+                      className={`side-row${active ? " active" : ""}${unread ? " unread" : ""}`}
+                      type="button"
+                      onClick={() => setActiveRoomId(room.roomId)}
+                    >
+                      <span className="hash">#</span>
+                      <span className="side-name">{room.name || room.roomId}</span>
+                      {unread ? <span className="unread-dot" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="side-section">
+              <div className="section-head">
+                Direct messages
+                <button className="plus" type="button" onClick={() => notify("Starting a DM — next slice")}>
+                  <PlusIcon />
+                </button>
+              </div>
+              <div>
+                {dmRooms.map((room) => {
+                  const active = room.roomId === activeRoomId;
+                  const unread = !active && room.getUnreadNotificationCount() > 0;
+                  return (
+                    <button
+                      key={room.roomId}
+                      className={`side-row${active ? " active" : ""}${unread ? " unread" : ""}`}
+                      type="button"
+                      onClick={() => setActiveRoomId(room.roomId)}
+                    >
+                      <span className="dm-avatar" style={{ background: colorFor(room.roomId) }}>
+                        {initialsFor(room.name || "DM")}
+                        <span className="presence online" />
+                      </span>
+                      <span className="side-name">{room.name || room.roomId}</span>
+                      {unread ? <span className="unread-dot" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+          <div className="profile">
+            <span className="profile-avatar">
+              {initialsFor(userName)}
+              <span className="presence online" />
+            </span>
+            <div className="profile-info">
+              <div className="profile-name">{userName}</div>
+              <div className="profile-status">Active</div>
+            </div>
+          </div>
+        </aside>
+
+        <main className="channel">
+          <header className="channel-head">
+            <div className="channel-title">
+              {activeRoom && !activeIsDirect ? <span className="big-hash">#</span> : null}
+              <h1>{activeRoom ? activeRoom.name || activeRoom.roomId : "CppWiki"}</h1>
+            </div>
+            <div className="head-actions">
+              <button
+                className="huddle-btn"
+                type="button"
+                title="Start a huddle"
+                onClick={() => notify("Huddles will use CppWiki's LiveKit meeting service — next slice")}
+              >
+                <HuddleIcon />
+                <span>Huddle</span>
+              </button>
+              <div className="member-stack">
+                {activeMembers.slice(0, 3).map((member) => {
+                  const memberName = member.name || localPart(member.userId);
+                  return (
+                    <span
+                      key={member.userId}
+                      className="mini"
+                      style={{ background: colorFor(member.userId) }}
+                      title={memberName}
+                    >
+                      {initialsFor(memberName)}
+                    </span>
+                  );
+                })}
+              </div>
+              <span className="member-count">{activeRoom ? activeRoom.getJoinedMemberCount() : 0}</span>
+            </div>
+          </header>
+
+          <div className="channel-body">
+            <section className="message-area">
+              {error ? <div className="error-banner">{error}</div> : null}
+              {cryptoWarning ? (
+                <div className="error-banner">
+                  End-to-end encryption could not be initialised: {cryptoWarning}
+                </div>
+              ) : null}
+              <div className="messages-wrap">
+                <div className="messages" ref={messagesRef}>
+                  {!activeRoom ? (
+                    <div className="chat-loading">No rooms yet. Join or create a Matrix room to start.</div>
+                  ) : activeMessages.length === 0 ? (
+                    <div className="chat-loading">
+                      {joinedSynced ? "No messages yet." : "Connecting to Matrix…"}
+                    </div>
+                  ) : (
+                    activeMessages.map((message, index) => {
+                      const showDay =
+                        index === 0 || activeMessages[index - 1].dayKey !== message.dayKey;
+                      return (
+                        <Fragment key={message.id}>
+                          {showDay ? <div className="day-divider">{message.dayLabel}</div> : null}
+                          <div
+                            className={`message${message.group ? " grouped" : ""}${message.own ? " own" : ""}`}
+                          >
+                            <span
+                              className="msg-avatar"
+                              style={{ background: message.color }}
+                              aria-hidden="true"
+                            >
+                              {message.initials}
+                            </span>
+                            <div className="msg-body">
+                              {!message.group ? (
+                                <div className="author-row">
+                                  <span className="author-name">{message.senderName}</span>
+                                  <span className="msg-time">{timeFor(message.ts)}</span>
+                                </div>
+                              ) : null}
+                              <div className="msg-text">{message.body}</div>
+                            </div>
+                          </div>
+                        </Fragment>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+              {activeRoom ? (
+                <div className="composer-wrap">
+                  <div className="format-bar">
+                    <button type="button" title="Bold"><strong>B</strong></button>
+                    <button type="button" title="Italic"><em>I</em></button>
+                    <button type="button" title="Strikethrough"><span style={{ textDecoration: "line-through" }}>S</span></button>
+                    <span className="sep" />
+                    <button type="button" title="Attach" onClick={() => notify("Attachments — next slice")}>
+                      <PlusIcon />
+                    </button>
+                  </div>
+                  <div className="composer">
+                    <textarea
+                      value={draft}
+                      onChange={(event) => setDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault();
+                          void sendDraft();
+                        }
+                      }}
+                      rows={2}
+                      placeholder={`Message ${activeIsDirect ? "" : "#"}${activeRoom.name || activeRoom.roomId}`}
+                      aria-label="Message"
+                    />
+                    <div className="composer-bottom">
+                      <button className="icon-btn" type="button" title="Attach a file" onClick={() => notify("Attachments — next slice")}>
+                        <PlusIcon />
+                      </button>
+                      <button className="icon-btn" type="button" title="Emoji" onClick={() => notify("Emoji picker — next slice")}>
+                        <EmojiIcon />
+                      </button>
+                      <button className="icon-btn" type="button" title="Mention" onClick={() => notify("Mentions — next slice")}>
+                        @
+                      </button>
+                      <button className="icon-btn" type="button" title="Record a voice clip" onClick={() => notify("Voice clips — next slice")}>
+                        <MicIcon />
+                      </button>
+                      <span className="spacer" />
+                      <button
+                        className="send"
+                        type="button"
+                        disabled={sending || draft.trim().length === 0}
+                        onClick={() => void sendDraft()}
+                      >
+                        <SendIcon />
+                        Send
+                      </button>
+                    </div>
+                  </div>
+                  <div className="composer-hint">
+                    <kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line
+                  </div>
+                </div>
+              ) : null}
+            </section>
+          </div>
+        </main>
+      </div>
+      <div className={`toast${toast ? " show" : ""}`} role="status">
+        {toast}
+      </div>
+    </div>
+  );
+}

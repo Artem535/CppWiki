@@ -20,6 +20,7 @@ inline constexpr int kEditModeInactivityTimeoutMinutes = 3;
 
 inline constexpr int kBridgeApiVersion = 1;
 inline constexpr std::string_view kDocumentsBridgeObjectName = "wikiDocuments";
+inline constexpr std::string_view kMatrixChatBridgeObjectName = "matrixChat";
 inline constexpr std::string_view kDocumentsBridgeNamespace = "wiki.documents";
 inline constexpr std::string_view kBridgeMethodGetBridgeInfo = "GetBridgeInfo";
 inline constexpr std::string_view kBridgeMethodGetInitialDocument = "GetInitialDocument";

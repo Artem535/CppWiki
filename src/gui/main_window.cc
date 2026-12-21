@@ -39,7 +39,7 @@
 #include "gui/coming_soon_widget.h"
 #include "gui/document_file_exchange.h"
 #include "gui/main_window_helpers.h"
-#include "gui/matrix_chat_page.h"
+#include "gui/matrix_web_chat_page.h"
 #include "gui/merge/conflict_merge_dialog.h"
 #include "gui/page.h"
 #include "gui/page_helpers.h"
@@ -290,7 +290,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 void MainWindow::SetContext(AppContext* context) {
   context_ = context;
   if (context_ != nullptr && chat_page_ != nullptr) {
-    auto* matrix_page = static_cast<gui::MatrixChatPage*>(chat_page_);
+    auto* matrix_page = static_cast<gui::MatrixWebChatPage*>(chat_page_);
+    matrix_page->SetChatDistDirectory(context_->settings.EditorDistDirectory());
     matrix_page->SetBackendClient(context_->backend_client);
     connect(context_->backend_client, &backend::BackendClient::statusChanged, matrix_page,
             [matrix_page](backend::BackendConnectionState state, const QString&) {
@@ -701,7 +702,7 @@ void MainWindow::BuildUi() {
 
   mode_stack_ = new QStackedWidget(root_widget);
   mode_stack_->addWidget(shell_widget_);
-  chat_page_ = new gui::MatrixChatPage(mode_stack_);
+  chat_page_ = new gui::MatrixWebChatPage(mode_stack_);
   mode_stack_->addWidget(chat_page_);
   ai_chat_page_ = new gui::ComingSoonWidget(
       QStringLiteral("AI Chat"),
