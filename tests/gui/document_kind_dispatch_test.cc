@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLayout>
 #include <QPoint>
 #include <QPushButton>
 #include <QStackedWidget>
@@ -369,6 +370,15 @@ void TestEditorHostShowsTheNativeEditorOfARegisteredKind(const TestKinds& kinds)
     auto* stack = host.findChild<QStackedWidget*>();
     Require(stack != nullptr && stack->currentWidget() == web_editor,
             "the host should start on the web editor");
+
+    host.resize(640, 480);
+    host.show();
+    QCoreApplication::processEvents();
+    Require(host.layout() != nullptr && host.layout()->indexOf(stack) != -1,
+            "the editor stack should be managed by the host layout");
+    Require(stack->geometry() == host.rect(),
+            "the editor stack should fill the host instead of staying at its default 100x30");
+    host.hide();
 
     Require(host.NativeEditor(kinds.meeting) == nullptr,
             "no native editor should exist before its kind is first shown");
