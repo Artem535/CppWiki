@@ -21,6 +21,7 @@
 #include <thread>
 #include <vector>
 
+#include "mail/ews_mailbox.h"
 #include "mail/mail_invitation.h"
 #include "mail/mail_outbox.h"
 
@@ -66,6 +67,16 @@ auto ResponseFor(const QByteArray& body) -> QByteArray {
         "<t:ItemId Id=\"draft-1\" ChangeKey=\"change-1\"/>"
         "</t:Message></m:Items></m:CreateItemResponseMessage></m:ResponseMessages>"
         "</m:CreateItemResponse>"));
+  }
+  if (body.contains("DeleteItem")) {
+    return SoapEnvelope(QByteArrayLiteral(
+        "<m:DeleteItemResponse"
+        " xmlns:m=\"http://schemas.microsoft.com/exchange/services/2006/messages\""
+        " xmlns:t=\"http://schemas.microsoft.com/exchange/services/2006/types\">"
+        "<m:ResponseMessages><m:DeleteItemResponseMessage ResponseClass=\"Success\">"
+        "<m:ResponseCode>NoError</m:ResponseCode>"
+        "</m:DeleteItemResponseMessage></m:ResponseMessages>"
+        "</m:DeleteItemResponse>"));
   }
   if (body.contains("SendItem")) {
     return SoapEnvelope(QByteArrayLiteral(
@@ -253,6 +264,60 @@ void RunAgainstStub(const std::function<bool(const mail::EwsConfig&, std::string
   verify(stub.Requests());
 }
 
+void TestMailboxFolderKeysAndValidation() {
+  mail::EwsMailFolder folder = mail::EwsMailFolder::kDeleted;
+  Require(mail::ParseEwsMailFolder("inbox", &folder) && folder == mail::EwsMailFolder::kInbox,
+          "inbox should parse as the inbox folder");
+  Require(mail::ParseEwsMailFolder("sent", &folder) && folder == mail::EwsMailFolder::kSent,
+          "sent should parse as the sent folder");
+  Require(mail::ParseEwsMailFolder("drafts", &folder) && folder == mail::EwsMailFolder::kDrafts,
+          "drafts should parse as the drafts folder");
+  Require(mail::ParseEwsMailFolder("deleted", &folder) && folder == mail::EwsMailFolder::kDeleted,
+          "deleted should parse as the deleted folder");
+  Require(!mail::ParseEwsMailFolder("unknown", &folder),
+          "an unknown mailbox folder key should be rejected");
+
+  auto config = MakeConfig("https://exchange.example.com/EWS/Exchange.asmx");
+  config.allowed_hosts = {"exchange.example.com"};
+  mail::EwsMailSendRequest request;
+  request.subject = "No recipients";
+  std::string error;
+  Require(!mail::SendEwsMessage(config, request, &error) &&
+              error.find("recipient") != std::string::npos,
+          "sending without a recipient should fail before an EWS request");
+
+  mail::EwsMailList list;
+  error.clear();
+  Require(!mail::ListEwsMessages(config, mail::EwsMailFolder::kInbox, 0, 0, &list, &error) &&
+              error.find("page size") != std::string::npos,
+          "an invalid mailbox page size should be rejected");
+}
+
+void TestSendMailAgainstLocalStub() {
+  RunAgainstStub(
+      [](const mail::EwsConfig& config, std::string* error) {
+        mail::EwsMailSendRequest request;
+        request.to = {{.name = "Alice", .email = "alice@example.com"}};
+        request.cc = {{.name = "Bob", .email = "bob@example.com"}};
+        request.subject = "Mail client subject";
+        request.body = "Hello from the mailbox client";
+        return mail::SendEwsMessage(config, request, error);
+      },
+      [](const std::vector<QByteArray>& requests) {
+        bool create_item_has_mail = false;
+        for (const auto& body : requests) {
+          if (body.contains("CreateItem") && body.contains("Mail client subject") &&
+              body.contains("alice@example.com") &&
+              body.contains("Hello from the mailbox "
+                            "client")) {
+            create_item_has_mail = true;
+          }
+        }
+        Require(create_item_has_mail,
+                "CreateItem should carry the mail subject, recipient and body");
+      });
+}
+
 void TestSendInvitationAgainstLocalStub() {
   RunAgainstStub(
       [](const mail::EwsConfig& config, std::string* error) {
@@ -281,6 +346,19 @@ void TestSendInvitationAgainstLocalStub() {
         }
         Require(create_item_has_recipient, "CreateItem should carry the subject and recipient");
         Require(attachment_has_name, "CreateAttachment should carry the ICS attachment");
+      });
+}
+
+void TestDeleteMailAgainstLocalStub() {
+  RunAgainstStub(
+      [](const mail::EwsConfig& config, std::string* error) {
+        return mail::DeleteEwsMessage(config, "item-1|change-1", error);
+      },
+      [](const std::vector<QByteArray>& requests) {
+        const auto found = std::any_of(requests.begin(), requests.end(), [](const auto& body) {
+          return body.contains("DeleteItem") && body.contains("MoveToDeletedItems");
+        });
+        Require(found, "DeleteItem should move the message to Deleted Items");
       });
 }
 
@@ -339,7 +417,10 @@ int main(int argc, char** argv) {
   QCoreApplication application(argc, argv);
   TestConfigValidation();
   TestBasicLoginName();
+  TestMailboxFolderKeysAndValidation();
   TestSendInvitationAgainstLocalStub();
+  TestSendMailAgainstLocalStub();
+  TestDeleteMailAgainstLocalStub();
   TestQueuedInvitationsUpdateStatus();
   TestEwsFailureMarksOutboxEntryAsError();
   std::cout << "EWS transport tests passed\n";

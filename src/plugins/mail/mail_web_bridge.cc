@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QDesktopServices>
 #include <QFile>
 #include <QFileDialog>
 #include <QGuiApplication>
@@ -14,6 +15,7 @@
 #include <QString>
 #include <QThreadPool>
 #include <QTimer>
+#include <QUrl>
 #include <algorithm>
 #include <filesystem>
 #include <functional>
@@ -26,6 +28,7 @@
 #include "calendar/calendar_service.h"
 #include "document/calendar_entities_schema.h"
 #include "mail/ews_calendar_sync.h"
+#include "mail/ews_mailbox.h"
 #include "mail/ews_transport.h"
 #include "mail/mail_invitation.h"
 #include "mail/mail_outbox.h"
@@ -164,6 +167,137 @@ auto InvitationToJson(const cppwiki::mail::MailInvitation& invitation) -> QJsonO
       {QStringLiteral("organizerName"), QStr(invitation.organizer_name)},
       {QStringLiteral("organizerEmail"), QStr(invitation.organizer_email)},
   };
+}
+
+auto RecipientToJson(const cppwiki::mail::EwsMailRecipient& recipient) -> QJsonObject {
+  return QJsonObject{
+      {QStringLiteral("name"), QStr(recipient.name)},
+      {QStringLiteral("email"), QStr(recipient.email)},
+  };
+}
+
+auto RecipientsToJson(const std::vector<cppwiki::mail::EwsMailRecipient>& recipients)
+    -> QJsonArray {
+  QJsonArray result;
+  for (const auto& recipient : recipients) {
+    result.append(RecipientToJson(recipient));
+  }
+  return result;
+}
+
+auto MailSummaryToJson(const cppwiki::mail::EwsMailSummary& summary) -> QJsonObject {
+  return QJsonObject{
+      {QStringLiteral("id"), QStr(summary.id)},
+      {QStringLiteral("subject"), QStr(summary.subject)},
+      {QStringLiteral("senderName"), QStr(summary.sender_name)},
+      {QStringLiteral("senderEmail"), QStr(summary.sender_email)},
+      {QStringLiteral("displayTo"), QStr(summary.display_to)},
+      {QStringLiteral("to"), RecipientsToJson(summary.to)},
+      {QStringLiteral("dateReceived"), QStr(summary.date_received)},
+      {QStringLiteral("isRead"), summary.is_read},
+      {QStringLiteral("hasAttachments"), summary.has_attachments},
+  };
+}
+
+auto MailAttachmentToJson(const cppwiki::mail::EwsMailAttachment& attachment) -> QJsonObject {
+  return QJsonObject{
+      {QStringLiteral("id"), QStr(attachment.id)},
+      {QStringLiteral("name"), QStr(attachment.name)},
+      {QStringLiteral("contentType"), QStr(attachment.content_type)},
+      {QStringLiteral("size"), static_cast<qint64>(attachment.size)},
+      {QStringLiteral("inline"), attachment.inline_attachment},
+  };
+}
+
+auto MailListToJson(const cppwiki::mail::EwsMailList& list, cppwiki::mail::EwsMailFolder folder)
+    -> QJsonObject {
+  QJsonArray messages;
+  for (const auto& message : list.messages) {
+    messages.append(MailSummaryToJson(message));
+  }
+  auto root = OkObject();
+  root.insert(QStringLiteral("folder"), QStr(cppwiki::mail::EwsMailFolderKey(folder)));
+  root.insert(QStringLiteral("offset"), static_cast<qint64>(list.offset));
+  root.insert(QStringLiteral("hasMore"), list.has_more);
+  root.insert(QStringLiteral("messages"), messages);
+  return root;
+}
+
+auto MailDetailToJson(const cppwiki::mail::EwsMailDetail& detail) -> QJsonObject {
+  auto root = OkObject();
+  root.insert(QStringLiteral("message"), MailSummaryToJson(detail.summary));
+  root.insert(QStringLiteral("cc"), RecipientsToJson(detail.cc));
+  root.insert(QStringLiteral("bcc"), RecipientsToJson(detail.bcc));
+  root.insert(QStringLiteral("body"), QStr(detail.body));
+  root.insert(QStringLiteral("bodyType"), QStr(detail.body_type));
+  QJsonArray attachments;
+  for (const auto& attachment : detail.attachments) {
+    attachments.append(MailAttachmentToJson(attachment));
+  }
+  root.insert(QStringLiteral("attachments"), attachments);
+  return root;
+}
+
+auto TrimmedRecipientToken(QString token) -> QString {
+  token = token.trimmed();
+  if (token.size() >= 2 && token.startsWith('"') && token.endsWith('"')) {
+    token = token.mid(1, token.size() - 2);
+  }
+  return token;
+}
+
+auto ParseRecipients(const QString& input, std::vector<cppwiki::mail::EwsMailRecipient>* out,
+                     std::string* error) -> bool {
+  out->clear();
+  const auto text = input.trimmed();
+  if (text.isEmpty()) {
+    return true;
+  }
+  QStringList tokens;
+  QString current;
+  int angle_depth = 0;
+  bool quoted = false;
+  for (const QChar character : text) {
+    if (character == '"') {
+      quoted = !quoted;
+    } else if (!quoted) {
+      if (character == '<') {
+        ++angle_depth;
+      } else if (character == '>' && angle_depth > 0) {
+        --angle_depth;
+      } else if ((character == ',' || character == ';') && angle_depth == 0) {
+        tokens.push_back(current);
+        current.clear();
+        continue;
+      }
+    }
+    current.append(character);
+  }
+  tokens.push_back(current);
+
+  for (const auto& raw_token : tokens) {
+    const auto token = raw_token.trimmed();
+    if (token.isEmpty()) {
+      continue;
+    }
+    cppwiki::mail::EwsMailRecipient recipient;
+    const auto left = token.lastIndexOf('<');
+    const auto right = token.lastIndexOf('>');
+    if (left >= 0 && right > left) {
+      recipient.name = TrimmedRecipientToken(token.left(left)).toStdString();
+      recipient.email = token.mid(left + 1, right - left - 1).trimmed().toStdString();
+    } else {
+      recipient.email = token.toStdString();
+    }
+    if (recipient.email.empty() || recipient.email.find('@') == std::string::npos) {
+      if (error != nullptr) {
+        *error = "Invalid email address: " + token.toStdString();
+      }
+      return false;
+    }
+    out->push_back(std::move(recipient));
+  }
+  return true;
 }
 
 auto OutboxPath(IPluginStorage& storage) -> std::filesystem::path {
@@ -395,6 +529,142 @@ auto MailWebBridge::syncCalendar(const QString& request_id) -> void {
     QThreadPool::globalInstance()->start(
         new MailOperation(QPointer<MailWebBridge>(this), request_id, std::move(task)));
   });
+}
+
+auto MailWebBridge::listMessages(const QString& folder, int offset, int limit,
+                                 const QString& request_id) -> void {
+  QTimer::singleShot(0, this, [this, folder, offset, limit, request_id]() {
+    const auto config = MakeEwsConfig(settings_, credentials_, ews_allowed_hosts_);
+    auto task = [config, folder, offset, limit]() -> QString {
+      cppwiki::mail::EwsMailFolder parsed_folder;
+      if (!cppwiki::mail::ParseEwsMailFolder(folder.toStdString(), &parsed_folder)) {
+        return JsonOf(ErrorObject("Unknown mailbox folder."));
+      }
+      if (offset < 0 || limit <= 0) {
+        return JsonOf(ErrorObject("Invalid mailbox page request."));
+      }
+      cppwiki::mail::EwsMailList list;
+      std::string error;
+      if (!cppwiki::mail::ListEwsMessages(config, parsed_folder, static_cast<std::uint32_t>(offset),
+                                          static_cast<std::uint32_t>(limit), &list, &error)) {
+        return JsonOf(ErrorObject(error));
+      }
+      return JsonOf(MailListToJson(list, parsed_folder));
+    };
+    QThreadPool::globalInstance()->start(
+        new MailOperation(QPointer<MailWebBridge>(this), request_id, std::move(task)));
+  });
+}
+
+auto MailWebBridge::getMessage(const QString& message_id, const QString& request_id) -> void {
+  QTimer::singleShot(0, this, [this, message_id, request_id]() {
+    const auto config = MakeEwsConfig(settings_, credentials_, ews_allowed_hosts_);
+    auto task = [config, message_id]() -> QString {
+      cppwiki::mail::EwsMailDetail detail;
+      std::string error;
+      if (!cppwiki::mail::GetEwsMessage(config, message_id.toStdString(), &detail, &error)) {
+        return JsonOf(ErrorObject(error));
+      }
+      return JsonOf(MailDetailToJson(detail));
+    };
+    QThreadPool::globalInstance()->start(
+        new MailOperation(QPointer<MailWebBridge>(this), request_id, std::move(task)));
+  });
+}
+
+auto MailWebBridge::sendMessage(const QString& payload_json, const QString& request_id) -> void {
+  QTimer::singleShot(0, this, [this, payload_json, request_id]() {
+    const auto config = MakeEwsConfig(settings_, credentials_, ews_allowed_hosts_);
+    auto task = [config, payload_json]() -> QString {
+      const auto payload = QJsonDocument::fromJson(payload_json.toUtf8()).object();
+      cppwiki::mail::EwsMailSendRequest request;
+      std::string parse_error;
+      if (!ParseRecipients(payload.value(QStringLiteral("to")).toString(), &request.to,
+                           &parse_error) ||
+          !ParseRecipients(payload.value(QStringLiteral("cc")).toString(), &request.cc,
+                           &parse_error) ||
+          !ParseRecipients(payload.value(QStringLiteral("bcc")).toString(), &request.bcc,
+                           &parse_error)) {
+        return JsonOf(ErrorObject(parse_error));
+      }
+      request.subject = payload.value(QStringLiteral("subject")).toString().toStdString();
+      request.body = payload.value(QStringLiteral("body")).toString().toStdString();
+      std::string error;
+      if (!cppwiki::mail::SendEwsMessage(config, request, &error)) {
+        return JsonOf(ErrorObject(error));
+      }
+      return JsonOf(OkObject());
+    };
+    QThreadPool::globalInstance()->start(
+        new MailOperation(QPointer<MailWebBridge>(this), request_id, std::move(task)));
+  });
+}
+
+auto MailWebBridge::deleteMessage(const QString& message_id, const QString& request_id) -> void {
+  QTimer::singleShot(0, this, [this, message_id, request_id]() {
+    const auto config = MakeEwsConfig(settings_, credentials_, ews_allowed_hosts_);
+    auto task = [config, message_id]() -> QString {
+      std::string error;
+      if (!cppwiki::mail::DeleteEwsMessage(config, message_id.toStdString(), &error)) {
+        return JsonOf(ErrorObject(error));
+      }
+      return JsonOf(OkObject());
+    };
+    QThreadPool::globalInstance()->start(
+        new MailOperation(QPointer<MailWebBridge>(this), request_id, std::move(task)));
+  });
+}
+
+auto MailWebBridge::saveAttachment(const QString& attachment_id, const QString& file_name,
+                                   const QString& request_id) -> void {
+  const auto path = QFileDialog::getSaveFileName(QApplication::activeWindow(),
+                                                 QStringLiteral("Save attachment"), file_name);
+  if (path.isEmpty()) {
+    QTimer::singleShot(0, this, [this, request_id]() {
+      auto root = OkObject();
+      root.insert(QStringLiteral("cancelled"), true);
+      emit operationFinished(request_id, JsonOf(root));
+    });
+    return;
+  }
+  const auto config = MakeEwsConfig(settings_, credentials_, ews_allowed_hosts_);
+  QTimer::singleShot(0, this, [this, config, attachment_id, path, request_id]() {
+    auto task = [config, attachment_id, path]() -> QString {
+      cppwiki::mail::EwsMailAttachmentData attachment;
+      std::string error;
+      if (!cppwiki::mail::DownloadEwsAttachment(config, attachment_id.toStdString(), &attachment,
+                                                &error)) {
+        return JsonOf(ErrorObject(error));
+      }
+      const auto bytes = QByteArray::fromBase64(QByteArray::fromStdString(attachment.base64));
+      QFile file(path);
+      if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return JsonOf(ErrorObject("Could not write the attachment to " + path.toStdString()));
+      }
+      if (file.write(bytes) != bytes.size()) {
+        return JsonOf(ErrorObject("Could not write the attachment to " + path.toStdString()));
+      }
+      auto root = OkObject();
+      root.insert(QStringLiteral("path"), path);
+      root.insert(QStringLiteral("name"), QStr(attachment.name));
+      root.insert(QStringLiteral("size"), static_cast<qint64>(bytes.size()));
+      return JsonOf(root);
+    };
+    QThreadPool::globalInstance()->start(
+        new MailOperation(QPointer<MailWebBridge>(this), request_id, std::move(task)));
+  });
+}
+
+auto MailWebBridge::openExternal(const QString& url) -> QString {
+  const QUrl parsed(url);
+  if (!parsed.isValid() ||
+      (parsed.scheme() != QStringLiteral("http") && parsed.scheme() != QStringLiteral("https"))) {
+    return JsonOf(ErrorObject("Only http/https links can be opened."));
+  }
+  if (!QDesktopServices::openUrl(parsed)) {
+    return JsonOf(ErrorObject("The browser could not be opened."));
+  }
+  return JsonOf(OkObject());
 }
 
 }  // namespace cppwiki::plugins::mail
