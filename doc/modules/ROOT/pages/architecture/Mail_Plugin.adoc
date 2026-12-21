@@ -159,7 +159,9 @@ missing username/password or an unknown auth mode before any network request. `S
 then:
 
 * creates an `ews::service` for the configured URL with `basic_credentials` or NTLM
-  (domain/username/password);
+  (domain/username/password). For Basic auth the configured domain is prepended to the username
+  (`DOMAIN\username`) when the username does not already contain `\` or `@`; NTLM passes the
+  domain separately;
 * creates a message with the invitation subject/body and all outbox recipients;
 * saves it as a draft, attaches `invitation.ics` as `text/calendar; method=REQUEST; charset=UTF-8`
   (base64 content via `ews::attachment::from_base64`), then calls `send_item`;

@@ -82,7 +82,7 @@ auto MakeService(const EwsConfig& config) -> std::unique_ptr<ews::service> {
   std::unique_ptr<ews::service> service;
   if (config.auth == "basic") {
     service = std::make_unique<ews::service>(
-        config.url, ews::basic_credentials(config.username, config.password));
+        config.url, ews::basic_credentials(EwsBasicLoginName(config), config.password));
   } else {
     service =
         std::make_unique<ews::service>(config.url, config.domain, config.username, config.password);

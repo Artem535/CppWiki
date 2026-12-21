@@ -186,6 +186,20 @@ auto MakeConfig(const std::string& url) -> mail::EwsConfig {
   return config;
 }
 
+void TestBasicLoginName() {
+  auto config = MakeConfig("https://exchange.example.com/EWS/Exchange.asmx");
+  config.username = "user";
+  config.domain = "EXAMPLE";
+  Require(mail::EwsBasicLoginName(config) == "EXAMPLE\\user",
+          "Basic auth should prepend the configured domain");
+  config.username = "EXAMPLE\\user";
+  Require(mail::EwsBasicLoginName(config) == "EXAMPLE\\user",
+          "Basic auth should not duplicate an explicit domain");
+  config.username = "user@example.com";
+  Require(mail::EwsBasicLoginName(config) == "user@example.com",
+          "Basic auth should not prepend a domain to a UPN");
+}
+
 void TestConfigValidation() {
   std::string error;
   auto config = MakeConfig("https://exchange.example.com/EWS/Exchange.asmx");
@@ -324,6 +338,7 @@ void TestEwsFailureMarksOutboxEntryAsError() {
 int main(int argc, char** argv) {
   QCoreApplication application(argc, argv);
   TestConfigValidation();
+  TestBasicLoginName();
   TestSendInvitationAgainstLocalStub();
   TestQueuedInvitationsUpdateStatus();
   TestEwsFailureMarksOutboxEntryAsError();

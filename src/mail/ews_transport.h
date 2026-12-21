@@ -21,6 +21,11 @@ struct EwsConfig {
   std::vector<std::string> allowed_hosts;
 };
 
+// Basic authentication login name: Exchange on-prem typically expects DOMAIN\username. The
+// configured domain is prepended when the username does not already contain a domain separator
+// (backslash) or an UPN (@). NTLM passes the domain separately to ews-cpp.
+[[nodiscard]] auto EwsBasicLoginName(const EwsConfig& config) -> std::string;
+
 // Validates the URL scheme/host allowlist, auth mode and required credentials before any EWS
 // request. It never includes the password in an error message.
 [[nodiscard]] auto ValidateEwsConfig(const EwsConfig& config, std::string* error) -> bool;
