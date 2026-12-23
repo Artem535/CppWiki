@@ -33,6 +33,8 @@ class RepositoryDocumentAccess final : public plugins::IDocumentAccess {
   auto Write(std::string_view kind, std::string_view id, std::string_view body) -> bool override;
   auto List(std::string_view kind) -> std::vector<std::string> override;
   [[nodiscard]] auto ListDocuments() -> std::vector<plugins::DocumentAccessEntry> override;
+  [[nodiscard]] auto Save(const plugins::DocumentWrite& write) -> bool override;
+  [[nodiscard]] auto Trash(std::string_view kind, std::string_view id) -> bool override;
 
  private:
   [[nodiscard]] auto CurrentRepository() const -> std::shared_ptr<LocalDocumentRepository>;

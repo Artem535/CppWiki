@@ -184,18 +184,63 @@ void TestDocumentKindsHaveDistinctIcons() {
   Require(wiki_icon_path != canvas_icon_path, "wiki page and canvas icons should differ");
   Require(notebook_icon_path != canvas_icon_path, "notebook and canvas icons should differ");
 
-  Require(wiki_icon_path ==
-              cppwiki::gui::DocumentTreeModel::DocumentKindIconResourcePath(
-                  cppwiki::document::DocumentKind::kWikiPage),
+  Require(wiki_icon_path == cppwiki::gui::DocumentTreeModel::DocumentKindIconResourcePath(
+                                cppwiki::document::DocumentKind::kWikiPage),
           "wiki page icon path should match DocumentKindIconResourcePath()");
-  Require(notebook_icon_path ==
-              cppwiki::gui::DocumentTreeModel::DocumentKindIconResourcePath(
-                  cppwiki::document::DocumentKind::kJupyterNotebook),
+  Require(notebook_icon_path == cppwiki::gui::DocumentTreeModel::DocumentKindIconResourcePath(
+                                    cppwiki::document::DocumentKind::kJupyterNotebook),
           "notebook icon path should match DocumentKindIconResourcePath()");
-  Require(canvas_icon_path ==
-              cppwiki::gui::DocumentTreeModel::DocumentKindIconResourcePath(
-                  cppwiki::document::DocumentKind::kExcalidrawCanvas),
+  Require(canvas_icon_path == cppwiki::gui::DocumentTreeModel::DocumentKindIconResourcePath(
+                                  cppwiki::document::DocumentKind::kExcalidrawCanvas),
           "canvas icon path should match DocumentKindIconResourcePath()");
+}
+
+void TestCalendarDomainDocumentsAreHiddenFromTree() {
+  cppwiki::gui::DocumentTreeModel model;
+  model.setWorkspaces({QStringLiteral("default")});
+
+  const auto make_summary = [](std::string id, cppwiki::document::DocumentKind kind) {
+    return cppwiki::storage::DocumentSummary{
+        .id = std::move(id),
+        .kind = kind,
+        .title = "specialist document",
+        .workspace_id = "default",
+        .parent_id = std::nullopt,
+        .sort_order = 0,
+        .created_at = "2026-07-03T00:00:00Z",
+        .updated_at = "2026-07-03T00:00:00Z",
+        .created_by = "tester",
+        .updated_by = "tester",
+        .content_version = 1,
+    };
+  };
+  std::vector<cppwiki::storage::DocumentSummary> documents;
+  documents.push_back(make_summary("wiki-doc", cppwiki::document::DocumentKind::kWikiPage));
+  documents.push_back(make_summary("event-doc", cppwiki::document::DocumentKind::kCalendarEvent));
+  documents.push_back(make_summary("client-doc", cppwiki::document::DocumentKind::kClientProfile));
+  documents.push_back(
+      make_summary("colleague-doc", cppwiki::document::DocumentKind::kColleagueProfile));
+  documents.push_back(make_summary("group-doc", cppwiki::document::DocumentKind::kColleagueGroup));
+  model.setDocuments(documents);
+
+  Require(model.indexForDocumentId("wiki-doc").isValid(),
+          "ordinary wiki documents should remain visible in the tree");
+  Require(!model.indexForDocumentId("event-doc").isValid(),
+          "calendar events should not appear in the Documents tree");
+  Require(!model.indexForDocumentId("client-doc").isValid(),
+          "calendar clients should not appear in the Documents tree");
+  Require(!model.indexForDocumentId("colleague-doc").isValid(),
+          "calendar colleagues should not appear in the Documents tree");
+  Require(!model.indexForDocumentId("group-doc").isValid(),
+          "calendar groups should not appear in the Documents tree");
+
+  model.appendDocument(
+      make_summary("later-event", cppwiki::document::DocumentKind::kCalendarEvent));
+  Require(!model.indexForDocumentId("later-event").isValid(),
+          "new calendar documents should also be ignored by the tree");
+  model.appendDocument(make_summary("later-wiki", cppwiki::document::DocumentKind::kWikiPage));
+  Require(model.indexForDocumentId("later-wiki").isValid(),
+          "new ordinary documents should still be appended to the tree");
 }
 
 }  // namespace
@@ -207,6 +252,7 @@ int main(int argc, char* argv[]) {
   TestDocumentsAddMissingWorkspace();
   TestLockedAndConflictedIndicatorsAreIndependent();
   TestDocumentKindsHaveDistinctIcons();
+  TestCalendarDomainDocumentsAreHiddenFromTree();
 
   return EXIT_SUCCESS;
 }

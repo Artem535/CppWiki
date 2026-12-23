@@ -51,6 +51,11 @@ if (CPPWIKI_ENABLE_TRANSCRIPTION AND (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD
     include(cmake/Transcription.cmake)
 endif ()
 
+# On-prem EWS transport dependency for the mail plugin (issue #300).
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    include(cmake/Ews.cmake)
+endif ()
+
 find_package(reflectcpp CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 

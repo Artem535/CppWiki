@@ -67,14 +67,20 @@ content version, update time and extracted search text.
 * wiki page and task use the BlockNote plain-text walker (inline text, nested children in
   document order);
 * notebook, Excalidraw, OpenAPI and project board use a recursive JSON string-value extractor;
-* meeting records use their dedicated transcript/summary plain-text extractor.
+* meeting records use their dedicated transcript/summary plain-text extractor;
+* imported Markdown pages (`markdownPage`, issue #252) return their Markdown body;
+* calendar events return their description; client/colleague profiles return their notes and
+  contact fields; colleague groups return their name (`calendarEvent`, `clientProfile`,
+  `colleagueProfile`, `colleagueGroup`, issue #283).
 
 `text` is the title followed by a newline and the extracted body. Trashed documents are omitted.
 `ScopedDocumentAccess` applies the plugin's `documents.read` kind filter to every entry, so a
 provider with `read: ["wikiPage"]` cannot see task documents even though the underlying host
 provider returns all live documents. Writes through the facade validate an existing document's
-snapshot with `DocumentValidator` and update its version; creating a new document through the
-current `Write(kind, id, body)` signature is not supported because metadata is carried separately.
+snapshot with `DocumentValidator` and update its version; the connector-facing `Save` operation
+(issue #252) additionally creates/updates with metadata and validated kind properties, and
+`Trash` performs a recoverable soft delete. The legacy `Write(kind, id, body)` remains update-only
+because metadata is carried separately.
 
 == Index maintenance
 

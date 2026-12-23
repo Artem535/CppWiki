@@ -315,6 +315,10 @@ auto ToString(ValidationErrorCode code) -> std::string {
       return "invalid_transcript_phrase";
     case ValidationErrorCode::kInvalidSummary:
       return "invalid_summary";
+    case ValidationErrorCode::kInvalidMarkdownPage:
+      return "invalid_markdown_page";
+    case ValidationErrorCode::kInvalidCalendarDocument:
+      return "invalid_calendar_document";
   }
   return "unknown_validation_error";
 }

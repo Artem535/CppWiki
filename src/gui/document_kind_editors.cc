@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "document/document_kind_editor.h"
+#include "gui/markdown/markdown_page_viewer.h"
 #include "gui/meeting/meeting_record_editor.h"
 #include "gui/project_board/project_board_native_widget.h"
 
@@ -56,6 +57,11 @@ void RegisterBuiltInDocumentKindEditors(document::DocumentKindRegistry& registry
       document::DocumentKind::kMeeting,
       [](QWidget* parent) -> std::unique_ptr<document::DocumentKindEditor> {
         return std::make_unique<MeetingRecordEditor>(parent);
+      });
+  registry.AttachEditorFactory(
+      document::DocumentKind::kMarkdownPage,
+      [](QWidget* parent) -> std::unique_ptr<document::DocumentKindEditor> {
+        return std::make_unique<MarkdownPageViewer>(parent);
       });
 }
 

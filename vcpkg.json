@@ -16,6 +16,7 @@
     "grpc",
     "protobuf",
     "curl",
+    "libical",
     "yaml-cpp",
     "cctz",
     "benchmark",

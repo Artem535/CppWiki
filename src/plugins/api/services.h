@@ -29,6 +29,24 @@ struct DocumentAccessEntry {
   std::string text;
 };
 
+// Metadata+body for a connector-originated create/update. The host validates the body with the
+// target kind's validator; created_at/content_version are preserved on updates. Setting
+// expected_content_version makes the save conditional so a connector cannot silently overwrite a
+// locally edited document. Saving an existing trashed document restores it.
+struct DocumentWrite {
+  std::string id;
+  std::string kind;
+  std::string title;
+  std::string workspace_id;
+  std::optional<std::string> parent_id;
+  std::string body;
+  std::optional<std::int64_t> expected_content_version;
+  std::string updated_by;
+  // Typed property values by property name, for names declared in the kind's property catalog.
+  // The host resolves/creates the per-workspace definition and stores the values with the page.
+  std::map<std::string, std::string> properties;
+};
+
 using EventHandler = std::function<void(std::string_view payload_json)>;
 
 // Scoped document access. Every call names the document kind so the host can enforce the
@@ -45,6 +63,23 @@ class IDocumentAccess {
   // about Read/Write/List may leave this empty; such a provider cannot back a search plugin.
   [[nodiscard]] virtual auto ListDocuments() -> std::vector<DocumentAccessEntry> {
     return {};
+  }
+
+  // Create or update a document with connector-supplied metadata and a validated body. When
+  // expected_content_version is set, the update succeeds only if the current version matches.
+  // Saving an existing trashed document restores it. Providers that do not support monitored
+  // writes return false.
+  [[nodiscard]] virtual auto Save(const DocumentWrite& document) -> bool {
+    (void)document;
+    return false;
+  }
+
+  // Soft-delete a live document (move it to trash). Imported page deletion must be recoverable;
+  // no hard delete is exposed through this connector-facing facade.
+  [[nodiscard]] virtual auto Trash(std::string_view kind, std::string_view id) -> bool {
+    (void)kind;
+    (void)id;
+    return false;
   }
 };
 

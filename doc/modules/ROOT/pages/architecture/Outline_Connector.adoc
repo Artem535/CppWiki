@@ -1,0 +1,178 @@
+= Outline Connector (saleswiki)
+
+:toc:
+:toclevels: 3
+
+*Status:* Implemented as the Tier A connector plugin for the `saleswiki` Outline instance
+(issue #252, S2). The connector imports Outline pages as read-only documents in one local
+workspace and makes them available to the existing unified search; it does not add a separate
+storage engine, search index or sync protocol.
+
+== What it does
+
+The plugin id is `cppwiki.connector.outline`. It synchronises the Outline instance at
+`https://saleswiki.raftds.com` into the local workspace `sales-wiki` by default:
+
+* every page in every allowed Outline collection is imported as a `markdownPage` document;
+* an empty collection allowlist means "all collections"; the connector reads collection names
+  from `collections.list` for provenance;
+* the page title and Markdown body are stored in the read-only `markdownPage` snapshot, together
+  with source provenance;
+* source system, collection, page id, revision, URL and update time are also written as typed
+  page properties (`Source system`, `Source collection`, `Source page id`, `Source revision`,
+  `Source URL`, `Source updated at`), so the imported page can be traced and reconciled;
+* a periodic worker syncs through the platform services; there is no direct repository, network
+  or keychain access in the plugin.
+
+The local page id is deterministic (`outline-<Outline page id>`), so the same Outline page maps to
+the same local document across restarts and re-imports. The imported page is not user-creatable,
+has no file form, and its native viewer is read-only. Users can still find it through the normal
+workspace tree and unified search.
+
+== Permissions and configuration
+
+The manifest is deliberately narrow and the host enforces it on every call:
+
+[source,json]
+----
+{
+  "kind": "connector",
+  "permissions": {
+    "documents": { "read": ["markdownPage"], "write": ["markdownPage"] },
+    "filesystem": ["plugin-data"],
+    "network": ["saleswiki.raftds.com"],
+    "credentials": ["outline-token"],
+    "events": {
+      "publish": ["connector.outline.status.v1"],
+      "subscribe": ["connector.outline.command.v1"]
+    }
+  }
+}
+----
+
+* `NetworkBroker` denies every host except `saleswiki.raftds.com`; a self-hosted Outline URL needs
+  a manifest host update and review.
+* The service token is acquired through `ICredentials` under the handle `outline-token`. The
+  desktop provider (`KeychainCredentials`) stores it in the OS keychain under the application
+  service name and key `credential:outline-token`. It is never written to QSettings, plugin data,
+  status messages, logs or the manifest. `Settings -> Outline` writes it through the same keychain
+  store; the URL, local workspace and collection allowlist are plugin settings in QSettings.
+* `plugin-data` holds only `state.json` (sync cursor and per-source revision/content-version map).
+* The connector publishes a declarative `settings.section` status surface and
+  `connector.outline.status.v1` events. `Settings -> Outline` renders that status (state, message,
+  cursor, last synced, counters) so a missing token, auth failure or retry exhaustion is visible
+  to the user instead of stalling silently. The page also has a `Sync now` control that publishes
+  `{"action":"sync"}` on `connector.outline.command.v1`, so entering a token does not require
+  waiting for the next periodic run. The command topic also accepts `{"action":"full_sync"}`.
+  Status messages are user-readable and never contain the token or page bodies.
+
+Default settings:
+
+[cols="2,1,2"]
+|===
+|Setting |Default |Meaning
+
+|`outline URL` |`https://saleswiki.raftds.com` |Outline API base.
+|`local workspace` |`sales-wiki` |The single local workspace receiving imports.
+|`collections` |empty |Comma-separated Outline collection ids; empty means all collections.
+|`sync_interval_seconds` |`3600` |Periodic worker interval. The first sync runs on plugin start.
+|`API token` |keychain entry |Service token, entered in Settings and stored only in the OS keychain.
+|===
+
+Changing settings takes effect on the next sync (the worker rereads the configuration before
+each run). If the token is missing, the sync stops before any network request and reports
+"Outline credential is not configured." A 401/403 reports an authentication failure; a
+429/5xx or transport failure is retried up to three times before a readable error is surfaced.
+
+== Incremental sync, revision tracking and deletion policy
+
+The first run imports every active allowlisted page. Subsequent runs reconcile the remote
+catalogue against `state.json`:
+
+* the connector persists a high-water cursor (the newest `updatedAt` seen) and, per source page,
+  the local document id, last imported `revision`, title, collection and local content version;
+* pages whose revision has not changed are *not* re-imported: no document save is performed and
+  their local content version stays unchanged. Only new or changed revisions are written;
+* `full_sync` forces a re-import of every active page (useful after a snapshot/schema repair) while
+  still detecting removals; ordinary syncs skip unchanged writes;
+* the Outline catalogue is scanned on each run so remote deletions and archival are noticed. The
+  cursor keeps the incremental decision explicit and survives restarts; it is not a substitute for
+  the catalogue scan, and the sync remains content-incremental rather than catalogue-incremental;
+* if `state.json` is missing, the connector rebuilds its source map from the provenance already
+  stored in local `markdownPage` documents before reconciling.
+
+Remote deletion or archival (`archivedAt`/`deletedAt`, or removal from the catalogue) follows a
+conservative policy:
+
+* the local imported page is **moved to trash** through `DocumentAccess::Trash`; the connector
+  never hard-deletes;
+* any local edits (for example a renamed title or edited body) survive in the trashed page and
+  can be recovered; this is why deletion does not silently destroy local work;
+* the source state entry is removed. If the same Outline page later reappears, the deterministic
+  local id is restored through `DocumentAccess::Save` (which clears the trash flag);
+* if a user deletes/trashes an imported page locally while the remote page still exists, the
+  connector respects that local decision and does not silently re-import it during that remote
+  lifetime.
+
+Concurrent update conflict policy:
+
+* before updating an existing page the connector compares the live local title and content
+  version with the values it wrote last time;
+* if the local page changed and the remote revision also changed, the remote update is skipped,
+  the local page is preserved, and the sync reports a conflict count in its status;
+* remote updates to unchanged imported pages replace the mirror and advance the local content
+  version; remote updates are conditional on the expected content version at the document-access
+  layer;
+* read-only imported pages are not editable through the native viewer, so content conflicts are
+  expected to be rare; the rule also protects renames and future local-property edits.
+
+This policy uses the platform's existing document/trash primitives rather than inventing a
+connector-specific merge store. A remote update never overwrites a locally modified page, and a
+remote deletion is always recoverable.
+
+== Platform facade additions
+
+Issue #252 extended `IDocumentAccess` with two monitored operations so connectors do not need
+repository access:
+
+* `Save(DocumentWrite)` creates or updates a document with host-supplied id, kind, title,
+  workspace, body, optional expected content version and typed property values. The host validates
+  the body with the target kind, preserves creation metadata/version on update, clears trash when
+  restoring and validates declared property names. `RepositoryDocumentAccess` materializes the
+  kind's property catalog definitions and values.
+* `Trash(kind, id)` soft-deletes a live document (no hard delete is exposed). `ScopedDocumentAccess`
+  applies the manifest's `documents.write` kind list and records an audit entry for both
+  operations.
+
+The existing `markdownPage` kind is a raw-JSON, read-only kind whose validator checks
+`schema_version`, title, Markdown and source provenance. Its plain-text extractor returns the
+Markdown body, so the existing `cppwiki.search.fts` provider indexes imported pages automatically.
+No saleswiki-specific FTS index, CBLite collection or search provider is created.
+
+== Search visibility
+
+The unified search provider indexes all live documents returned by `DocumentAccess::ListDocuments`
+that its permission allows. Because the connector writes normal `markdownPage` documents in the
+`sales-wiki` workspace, a search for a saleswiki phrase returns a hit with document id
+`outline-<page id>`, kind `markdownPage`, title and workspace `sales-wiki`. A workspace/collection
+scope filter in the shell is a follow-up; the first slice deliberately keeps one provider and one
+index and includes saleswiki in the unified result set.
+
+== Tests and verification
+
+`cppwiki_outline_connector_plugin_tests` uses an in-process Outline-compatible stub and the real
+repository-backed document access plus the production search provider. It covers:
+
+* first sync: collection/page mapping, source provenance in both snapshot and typed properties,
+  visible in unified search, status surface and state file contain no token;
+* second sync: unchanged pages are not re-imported, one changed page updates while another keeps
+  its content version, and `full_sync` re-imports active pages;
+* remote deletion: the page leaves the live view, its content remains in the trashed record;
+* local edit plus remote update: the update is skipped and reported as a conflict; a later remote
+  deletion still preserves the edited title/body in trash;
+* missing credential, HTTP 401, and a transient network failure followed by a successful retry;
+* stopping the connector leaves no queued/periodic work and refuses new syncs.
+
+The connector registers through `RegisterOutlineConnectorPlugin` in the desktop application.
+`cppwiki_markdown_page_schema_tests` and `cppwiki_markdown_page_viewer_tests` cover the new kind
+and read-only native viewer. The build matrix and CTest results are recorded in the issue/MR.

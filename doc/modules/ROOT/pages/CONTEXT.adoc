@@ -49,9 +49,10 @@ _Avoid_: "AI chat" (that's the separate, later rail mode described below — see
 
 *Workspace rail*:
 The narrow icon panel on the left edge of `MainWindow` for switching between full-view
-modes: Documents, AI Chat, Code. Selecting a rail entry fully replaces the central
-content area (document tree + `Page` are hidden entirely in AI Chat/Code modes, not kept
-alongside them). See ADR-014.
+modes: Documents, AI Chat, Code, Calendar and Mail. Selecting a rail entry replaces the
+central content area; the document tree and `Page`/editor are hidden in AI Chat/Code/Calendar/
+Mail modes. The sidebar's app title and Settings/Trash/auth-card footer are shared shell chrome
+and remain visible in every mode. See ADR-014.
 _Avoid_: "tabs" (these are not `QTabWidget` tabs above the content; they are rail-driven
 full-mode swaps).
 

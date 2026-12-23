@@ -31,6 +31,8 @@ enum class ValidationErrorCode : std::uint8_t {
   kInvalidMeetingMetadata,
   kInvalidTranscriptPhrase,
   kInvalidSummary,
+  kInvalidMarkdownPage,
+  kInvalidCalendarDocument,
 };
 
 [[nodiscard]] auto ToString(ValidationErrorCode code) -> std::string;

@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "plugins/api/connector.h"
 #include "plugins/api/search.h"
 #include "plugins/api/ui.h"
 
@@ -79,6 +80,24 @@ class ScopedDocumentAccess final : public IDocumentAccess {
       }
     }
     return visible;
+  }
+
+  auto Save(const DocumentWrite& document) -> bool override {
+    if (!permissions_.CanWriteKind(document.kind) || provider_ == nullptr) {
+      return false;
+    }
+    const bool saved = provider_->Save(document);
+    Record("document.save", document.kind, document.id, saved ? "ok" : "failed");
+    return saved;
+  }
+
+  auto Trash(std::string_view kind, std::string_view id) -> bool override {
+    if (!permissions_.CanWriteKind(kind) || provider_ == nullptr) {
+      return false;
+    }
+    const bool trashed = provider_->Trash(kind, id);
+    Record("document.trash", kind, id, trashed ? "ok" : "failed");
+    return trashed;
   }
 
  private:
@@ -475,6 +494,11 @@ struct PluginHost::Impl {
       if (entry->manifest.kind == PluginKind::kSearchProvider &&
           dynamic_cast<ISearchProvider*>(entry->instance.get()) == nullptr) {
         Fail(*entry, "search-provider plugins must implement ISearchProvider");
+        continue;
+      }
+      if (entry->manifest.kind == PluginKind::kConnector &&
+          dynamic_cast<IConnector*>(entry->instance.get()) == nullptr) {
+        Fail(*entry, "connector plugins must implement IConnector");
         continue;
       }
       std::function<QWidget*(IViewContext&)> native_factory;

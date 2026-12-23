@@ -1,0 +1,191 @@
+= Local Calendar Plugin (clients, colleagues and groups)
+
+:toc:
+:toclevels: 3
+
+*Status:* Implemented as the first W5 specialist-domain slice (issue #283, follow-up to the W5
+decision in #254). The calendar domain itself is local-only; one-way Exchange calendar import is
+provided separately by the Mail plugin's EWS slice (#302), and other external sync providers
+remain later slices.
+
+== What it does
+
+The Tier A plugin `cppwiki.calendar` contributes a Calendar mode to the workspace rail and makes
+the Sessio local calendar domain usable inside CppWiki. Its UI is a React/TypeScript page hosted
+in QWebEngine (the same web runtime as the editor) with a QWebChannel bridge to the calendar
+service:
+
+* a month view with work and personal events;
+* event creation/editing/deletion, including repeating series;
+* recurrence rules: daily, weekly, monthly and yearly, with interval, weekday selection, an optional
+  end date and occurrence exclusions;
+* series-aware edit/delete: this occurrence, this and future, or the whole series;
+* clients, colleagues and colleague groups managed from the calendar;
+* work event participants can reference a client, a colleague, or a group; a group is a named set
+  of colleagues;
+* calendar and contact documents are normal workspace documents (not a private plugin database),
+  so backup, trash, sync and search see the same data as the rest of CppWiki. The four calendar
+  domain kinds are hidden from the general Documents tree so imported events/contacts do not flood
+  the page list; the Calendar rail mode is their navigation surface.
+
+This local slice itself does not include external calendar sync (CalDAV/Google/Yandex); the
+Mail plugin provides one-way EWS import (#302). It also does not include mail or invitations,
+pricing/payment status, online-meeting links, quick free-slot finding, overlap
+prevention, or the Sessio My Day and day-timeline views. Those are follow-up slices. Recurrence is
+expanded on the stored local wall-clock; the event timezone field is carried for future external
+sync and does not yet shift occurrences across DST.
+
+== Document kinds and data model
+
+Four platform document kinds hold the domain. They are read-only in the New document menu; the
+calendar plugin creates and edits them. For this first slice the kinds are registered as built-in
+platform kinds (the same pattern as the meeting and markdownPage kinds); the v0 host does not yet
+register document kinds contributed by plugins. Moving them behind a doc-kind plugin remains part
+of the W5 decision in #254.
+
+[cols="1,2,3"]
+|===
+|Kind |Display name |Snapshot fields
+
+|`calendarEvent` |Calendar event
+|`title`, `description`, `kind` (`work`/`personal`), `start`, `end`, `timezone`, `all_day`,
+`recurrence` and `participants`
+
+|`clientProfile` |Client
+|`name`, `email`, `phone`, `city`, `country`, `timezone`, `birthday`, `notes` and `active`
+
+|`colleagueProfile` |Colleague
+|`name`, `email`, `phone` and `notes`
+
+|`colleagueGroup` |Colleague group
+|`name` and `member_ids` (unique colleague document ids)
+|===
+
+An event's `participants` entries have a type (`client`, `colleague`, `group`) and the target
+document id. A group's `member_ids` reference `colleagueProfile` documents; selecting a group on an
+event therefore adds the group as the participant while its membership stays a set of colleagues.
+There is no separate client/colleague/group hierarchy: the group is the named set of colleagues
+agreed in issue #283.
+
+The event snapshot's `recurrence` block contains `frequency`, `interval`, `weekdays` (ISO 1 = Monday
+through 7 = Sunday), `until` (inclusive `yyyy-MM-dd`) and `exclusions` (the start timestamp of a
+skipped occurrence). Occurrences are expanded in memory; the series stays one document.
+
+The kinds have no file form and empty property catalogs for now. Their plain-text extractors feed
+the existing unified FTS provider, so an event's title/description and a contact's notes/contact
+fields can be found without a calendar-specific index. Their native document-tree editor is a
+read-only details viewer; editing happens in the calendar view.
+
+== Recurrence and series semantics
+
+`src/calendar/calendar_recurrence.*` expands an event document into occurrences overlapping a
+requested `[range_start, range_end)` window. It honors interval, weekly weekdays, inclusive until
+dates, monthly/yearly anchors that do not exist in a month/year (skipped, not clamped), and
+exclusions. `HasOccurrenceBefore()` lets the service decide whether a truncated prefix is empty.
+
+`src/calendar/calendar_service.*` owns the series operations over `IDocumentAccess`:
+
+* **This occurrence (edit)** — create a standalone non-recurring event with the edited fields and
+  add the original occurrence's start timestamp to the series exclusions. The original series
+  remains intact for every other occurrence.
+* **This and future (edit)** — create a new series starting at the edited occurrence, then shorten
+  the original series' `until` to the day before that occurrence. If the split is at the first
+  occurrence (the old series would be empty), the old document is moved to trash.
+* **Whole series (edit)** — update the series document itself.
+* **This occurrence (delete)** — add an exclusion to the series.
+* **This and future (delete)** — shorten the series to the prefix before the occurrence; if there
+  is no prefix, move the series to trash.
+* **Whole series (delete)** — move the series to trash.
+
+The service validates each snapshot with the kind validator and uses the document's expected
+content version, so a concurrent local change turns into a readable "modified while editing"
+failure rather than a silent overwrite. Creating the standalone event/prefix happens before the
+original is shortened or removed; a failed second step is rolled back as far as the document API
+allows.
+
+A new series created by "this and future" is a separate document. There is no hidden series-link
+table, and later occurrences are ordinary documents with their own source revision. This keeps the
+first slice simple and recoverable; richer series links can be added when external sync arrives.
+
+== Calendar view and editing
+
+`CalendarPlugin` contributes a `rail.mode` "Calendar". Its rail widget is a `PluginWebView`
+that loads `frontend/editor/dist/calendar.html` and exposes `CalendarWebBridge` under
+`cppwikiCalendar`. The bridge keeps the selected month/date/filter and returns JSON state, while
+all domain logic remains in `CalendarService`. The month grid is rendered with
+https://schedule-x.dev[Schedule-X] (MIT, React adapter + default theme) using the occurrences
+expanded by C++; the C++ bridge also supplies the system timezone so Schedule-X displays the same
+local wall-clock time as the selected-day panel. The view is created lazily when the Calendar rail
+button is first selected, through `UiRegistry::Activate` and the host-side `PluginViewContext`; a
+profile without the plugin shows a readable "Calendar plugin is not available" state.
+
+The web view provides:
+
+* a Monday-first Schedule-X month grid populated by occurrences expanded by C++ (the Schedule-X
+  header is hidden; the existing Calendar toolbar drives month navigation);
+* previous/today/next month controls and an All/Work/Personal filter;
+* a selected-day event list with Work/Personal labels, Edit/Delete actions and participant
+  summaries;
+* web New event and Contacts modals;
+* a status line with event/client/colleague/group counts or the load error.
+
+The event modal edits title, description, work/personal type, start/end, all-day, timezone,
+recurrence controls and participants. For a repeating occurrence the user chooses this / this and
+future / whole series before the modal opens; the recurrence controls are disabled when editing a
+single occurrence. The Contacts modal has Clients, Colleagues and Groups tabs with add/edit/delete.
+Group membership is a checklist of colleagues. The read-only document-tree viewers for calendar
+document kinds remain small native QTextBrowser widgets; they are separate from the Calendar rail
+view.
+
+The calendar edits through `IDocumentAccess::Save`/`Trash` only. The default workspace is
+`default`; it is read from the plugin setting
+`plugin.cppwiki.calendar.workspace_id` (the plugin reads the short key `workspace_id` through
+`IPluginSettings`). `Settings -> Calendar` exposes that workspace field. There is no network,
+credential or filesystem permission in the manifest.
+
+== Permissions and plugin contract
+
+[source,json]
+----
+{
+  "id": "cppwiki.calendar",
+  "kind": "view",
+  "contributes": [
+    { "slot": "rail.mode", "id": "calendar", "title": "Calendar", "surface": "native" }
+  ],
+  "permissions": {
+    "documents": {
+      "read": ["calendarEvent", "clientProfile", "colleagueProfile", "colleagueGroup"],
+      "write": ["calendarEvent", "clientProfile", "colleagueProfile", "colleagueGroup"]
+    }
+  }
+}
+----
+
+`IDocumentAccess::Save` gives the plugin validated create/update with expected-version checks;
+`Trash` is a recoverable soft delete. `ScopedDocumentAccess` enforces the four-kind read/write
+lists. The calendar document-tree viewers are registered by the calendar plugin bundle
+(`RegisterCalendarDocumentEditors`) and attached during application startup, before documents can
+open.
+
+== Tests and verification
+
+* `cppwiki_calendar_entities_schema_tests` — event/contact round trips, validation, templates and
+  registered kinds.
+* `cppwiki_calendar_recurrence_tests` — non-recurring overlap, daily interval/until, weekly
+  weekdays/exclusions, monthly/month-end skipping, yearly, and prefix tests.
+* `cppwiki_calendar_service_tests` — contact CRUD and group membership; series expansion; this
+  occurrence, this-and-future and whole-series edit/delete; trash/truncation and first-occurrence
+  split behavior.
+* `cppwiki_calendar_plugin_tests` — manifest permissions, calendar bridge month-grid/contact state,
+  bridge event creation, read-only document viewers and plugin registration/start.
+* Frontend build: `npm run build`; the calendar page's Schedule-X integration was additionally
+  exercised against real data (event creation, event click/edit modal, month navigation).
+  display and read-only document viewer.
+* Build/test matrix results are recorded in issue #283 / the MR.
+
+The full Sessio client/timeline migration decision remains tracked by #254. This slice implements
+the calendar + clients/colleagues/groups part of that direction and leaves external sync and mail
+to later slices. The provider-neutral invitation/outbox core landed separately in
+xref:architecture/Mail_Plugin.adoc[Mail Plugin Core] (issue #295); the on-prem EWS invitation
+transport (#300) and one-way Exchange calendar sync (#302) followed in the Mail plugin.

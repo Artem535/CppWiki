@@ -3,6 +3,7 @@
 
 #include <QMainWindow>
 #include <QPointer>
+#include <memory>
 
 #include "app/accent_color.h"
 #include "document/document.h"
@@ -17,6 +18,7 @@ class QMenu;
 class QStackedWidget;
 class QToolBar;
 class QToolButton;
+class QVBoxLayout;
 class QWidget;
 
 namespace oclero::qlementine {
@@ -31,6 +33,10 @@ class PropertiesStripWidget;
 
 namespace cppwiki::sync {
 enum class DocumentSyncState;
+}
+
+namespace cppwiki::plugins {
+class IViewContext;
 }
 
 namespace cppwiki::gui::merge {
@@ -90,6 +96,11 @@ class MainWindow final : public QMainWindow {
   void ApplyStylesheetToSafeDescendants(AccentColor accent_color);
   void ShowSettingsDialog();
   void OpenUnifiedSearch();
+  // Lazily creates the calendar plugin's native view when the Calendar rail mode is selected.
+  // The rail slot is app-level; the view itself comes from the plugin registry.
+  void EnsureCalendarView();
+  // Same for the Mail plugin's native Mail mode.
+  void EnsureMailView();
   void UpdateBackendStatus();
   void UpdateSyncStatus();
   void ShowSyncDetailsDialog();
@@ -123,8 +134,18 @@ class MainWindow final : public QMainWindow {
   gui::WorkspaceRailWidget* workspace_rail_ = nullptr;
   QStackedWidget* mode_stack_ = nullptr;
   QWidget* chat_page_ = nullptr;
+  QWidget* sidebar_host_ = nullptr;
+  QVBoxLayout* sidebar_host_layout_ = nullptr;
   QWidget* ai_chat_page_ = nullptr;
   QWidget* code_page_ = nullptr;
+  QWidget* calendar_page_ = nullptr;
+  QVBoxLayout* calendar_page_layout_ = nullptr;
+  QWidget* calendar_view_ = nullptr;
+  std::unique_ptr<plugins::IViewContext> calendar_view_context_;
+  QWidget* mail_page_ = nullptr;
+  QVBoxLayout* mail_page_layout_ = nullptr;
+  QWidget* mail_view_ = nullptr;
+  std::unique_ptr<plugins::IViewContext> mail_view_context_;
   QWidget* shell_widget_ = nullptr;
   QGridLayout* shell_layout_ = nullptr;
   QWidget* current_sidebar_widget_ = nullptr;

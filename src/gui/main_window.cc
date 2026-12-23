@@ -31,6 +31,7 @@
 #include "app/app_context.h"
 #include "app/application.h"
 #include "app/application_stylesheet.h"
+#include "app/plugin_view_context.h"
 #include "app/program_settings.h"
 #include "auth/auth_session_manager.h"
 #include "backend/backend_client.h"
@@ -48,7 +49,9 @@
 #include "gui/settings_dialog.h"
 #include "gui/unified_search_dialog.h"
 #include "gui/workspace_rail_widget.h"
+#include "plugins/calendar/calendar_plugin.h"
 #include "plugins/host.h"
+#include "plugins/mail/mail_plugin.h"
 #include "sync/sync_service.h"
 
 namespace cppwiki {
@@ -358,8 +361,8 @@ void MainWindow::CreateInitialPage() {
     return;
   }
 
-  if (current_sidebar_widget_ != nullptr && shell_layout_ != nullptr) {
-    shell_layout_->removeWidget(current_sidebar_widget_);
+  if (current_sidebar_widget_ != nullptr && sidebar_host_layout_ != nullptr) {
+    sidebar_host_layout_->removeWidget(current_sidebar_widget_);
     current_sidebar_widget_->deleteLater();
     current_sidebar_widget_ = nullptr;
   }
@@ -372,6 +375,10 @@ void MainWindow::CreateInitialPage() {
   // Create the main page with the application context
   auto* page = new Page(*context_, this);
   connect(page, &Page::settingsRequested, this, [this]() { ShowSettingsDialog(); });
+  connect(page, &Page::documentsModeRequested, this, [this]() {
+    workspace_rail_->SetCurrentMode(gui::WorkspaceRailWidget::Mode::kDocuments);
+    HandleModeSelected(gui::WorkspaceRailWidget::Mode::kDocuments);
+  });
   connect(page, &Page::documentStatusChanged, this, [this](const QString& message, bool is_error) {
     UpdateDocumentStatus(message, is_error);
   });
@@ -398,8 +405,10 @@ void MainWindow::CreateInitialPage() {
   current_sidebar_widget_ = current_page_->SidebarWidget();
   current_content_widget_ = current_page_->ContentWidget();
 
+  if (sidebar_host_layout_ != nullptr) {
+    sidebar_host_layout_->addWidget(current_sidebar_widget_, 1);
+  }
   if (shell_layout_ != nullptr) {
-    shell_layout_->addWidget(current_sidebar_widget_, 0, 0, 2, 1);
     shell_layout_->addWidget(current_content_widget_, 1, 1);
   }
   // current_sidebar_widget_/current_content_widget_ are siblings of header_row under
@@ -407,6 +416,10 @@ void MainWindow::CreateInitialPage() {
   // ApplyStylesheetToSafeDescendants()'s comment). Re-applied here since Page (and therefore
   // these two widgets) is recreated each time CreateInitialPage() runs.
   ApplyStylesheetToSafeDescendants(current_accent_color_);
+  if (workspace_rail_ != nullptr) {
+    current_page_->SetDocumentTreeVisible(workspace_rail_->CurrentMode() ==
+                                          gui::WorkspaceRailWidget::Mode::kDocuments);
+  }
   setWindowTitle(QStringLiteral("CppWiki - %1").arg(current_page_->Title()));
   UpdateDocumentStatus(QStringLiteral("Document: ready"), false);
   UpdateCollaborationStatus(QStringLiteral("Collab: idle"),
@@ -437,7 +450,7 @@ void MainWindow::ShowSettingsDialog() {
   // MainWindow::ApplyStylesheetToSafeDescendants()'s comment) — only specific safe-descendant
   // widgets do, and this dialog isn't one of them — so parenting it here doesn't put it in a
   // styled ancestor chain.
-  gui::SettingsDialog dialog(context_->settings, this);
+  gui::SettingsDialog dialog(context_->settings, this, context_->plugin_host);
   dialog.setModal(true);
   if (!frameGeometry().isEmpty()) {
     const auto center = frameGeometry().center();
@@ -685,11 +698,12 @@ void MainWindow::BuildUi() {
 
   shell_layout_->addWidget(header_row, 0, 1);
 
-  // The workspace rail (ADR-014) fully replaces the central content area per
-  // mode. Documents mode is the pre-existing shell_widget_ (document tree +
-  // Page), now one of N pages behind the mode stack rather than the only
-  // thing MainWindow shows. AI Chat/Code are infrastructure-only placeholders
-  // here; their real content is separate follow-up work (issues #29-#32).
+  // The workspace rail (ADR-014) switches the central content area per mode. Its sidebar host
+  // stays beside the rail in every mode so the app title and Settings/Trash/auth footer remain
+  // shared shell chrome; Page hides its Documents tree outside Documents mode, preserving the
+  // ADR-014 full-mode replacement rule for the document tree and editor. AI Chat/Code are
+  // infrastructure-only placeholders here; their real content is separate follow-up work
+  // (issues #29-#32).
   auto* root_widget = new QWidget(this);
   auto* root_layout = new QHBoxLayout(root_widget);
   root_layout->setContentsMargins(0, 0, 0, 0);
@@ -699,6 +713,13 @@ void MainWindow::BuildUi() {
   connect(workspace_rail_, &gui::WorkspaceRailWidget::modeSelected, this,
           &MainWindow::HandleModeSelected);
   root_layout->addWidget(workspace_rail_, 0);
+
+  sidebar_host_ = new QWidget(root_widget);
+  sidebar_host_->setObjectName(QStringLiteral("globalSidebarHost"));
+  sidebar_host_layout_ = new QVBoxLayout(sidebar_host_);
+  sidebar_host_layout_->setContentsMargins(0, 0, 0, 0);
+  sidebar_host_layout_->setSpacing(0);
+  root_layout->addWidget(sidebar_host_, 0);
 
   mode_stack_ = new QStackedWidget(root_widget);
   mode_stack_->addWidget(shell_widget_);
@@ -716,6 +737,28 @@ void MainWindow::BuildUi() {
                      "directory. See ADR-014/ADR-015."),
       mode_stack_);
   mode_stack_->addWidget(code_page_);
+  calendar_page_ = new QWidget(mode_stack_);
+  calendar_page_->setObjectName(QStringLiteral("calendarModePage"));
+  calendar_page_layout_ = new QVBoxLayout(calendar_page_);
+  calendar_page_layout_->setContentsMargins(0, 0, 0, 0);
+  auto* calendar_unavailable = new QLabel(
+      QStringLiteral("The Calendar plugin is not available in this profile."), calendar_page_);
+  calendar_unavailable->setObjectName(QStringLiteral("calendarUnavailableLabel"));
+  calendar_unavailable->setAlignment(Qt::AlignCenter);
+  calendar_unavailable->setWordWrap(true);
+  calendar_page_layout_->addWidget(calendar_unavailable, 1);
+  mode_stack_->addWidget(calendar_page_);
+  mail_page_ = new QWidget(mode_stack_);
+  mail_page_->setObjectName(QStringLiteral("mailModePage"));
+  mail_page_layout_ = new QVBoxLayout(mail_page_);
+  mail_page_layout_->setContentsMargins(0, 0, 0, 0);
+  auto* mail_unavailable =
+      new QLabel(QStringLiteral("The Mail plugin is not available in this profile."), mail_page_);
+  mail_unavailable->setObjectName(QStringLiteral("mailUnavailableLabel"));
+  mail_unavailable->setAlignment(Qt::AlignCenter);
+  mail_unavailable->setWordWrap(true);
+  mail_page_layout_->addWidget(mail_unavailable, 1);
+  mode_stack_->addWidget(mail_page_);
   mode_stack_->setCurrentWidget(shell_widget_);
   root_layout->addWidget(mode_stack_, 1);
 
@@ -768,6 +811,9 @@ void MainWindow::HandleModeSelected(gui::WorkspaceRailWidget::Mode mode) {
   if (mode_stack_ == nullptr) {
     return;
   }
+  if (current_page_ != nullptr) {
+    current_page_->SetDocumentTreeVisible(mode == gui::WorkspaceRailWidget::Mode::kDocuments);
+  }
   switch (mode) {
     case gui::WorkspaceRailWidget::Mode::kDocuments:
       mode_stack_->setCurrentWidget(shell_widget_);
@@ -781,7 +827,82 @@ void MainWindow::HandleModeSelected(gui::WorkspaceRailWidget::Mode mode) {
     case gui::WorkspaceRailWidget::Mode::kCode:
       mode_stack_->setCurrentWidget(code_page_);
       break;
+    case gui::WorkspaceRailWidget::Mode::kCalendar:
+      EnsureCalendarView();
+      mode_stack_->setCurrentWidget(calendar_page_);
+      break;
+    case gui::WorkspaceRailWidget::Mode::kMail:
+      EnsureMailView();
+      mode_stack_->setCurrentWidget(mail_page_);
+      break;
   }
+}
+
+void MainWindow::EnsureCalendarView() {
+  if (calendar_view_ != nullptr || calendar_page_layout_ == nullptr || context_ == nullptr ||
+      context_->plugin_host == nullptr) {
+    return;
+  }
+  auto& host = *context_->plugin_host;
+  const auto* contribution =
+      host.Ui().Find(plugins::kCalendarPluginId, plugins::kCalendarRailContributionId);
+  if (contribution == nullptr || contribution->contribution.slot != "rail.mode" ||
+      contribution->contribution.surface != plugins::SurfaceKind::kNative) {
+    return;
+  }
+  calendar_view_context_ = std::make_unique<app::PluginViewContext>(
+      std::string(plugins::kCalendarPluginId), std::string(plugins::kCalendarRailContributionId),
+      &host.Ui(), context_->settings.EditorDistDirectory().toStdString());
+  if (!host.Ui().Activate(plugins::kCalendarPluginId, plugins::kCalendarRailContributionId,
+                          *calendar_view_context_)) {
+    return;
+  }
+  const auto* active =
+      host.Ui().Find(plugins::kCalendarPluginId, plugins::kCalendarRailContributionId);
+  if (active == nullptr || active->view == nullptr) {
+    return;
+  }
+  calendar_view_ = active->view;
+  while (auto* item = calendar_page_layout_->takeAt(0)) {
+    if (auto* widget = item->widget()) {
+      widget->deleteLater();
+    }
+    delete item;
+  }
+  calendar_page_layout_->addWidget(calendar_view_);
+}
+
+void MainWindow::EnsureMailView() {
+  if (mail_view_ != nullptr || mail_page_layout_ == nullptr || context_ == nullptr ||
+      context_->plugin_host == nullptr) {
+    return;
+  }
+  auto& host = *context_->plugin_host;
+  const auto* contribution =
+      host.Ui().Find(plugins::kMailPluginId, plugins::kMailRailContributionId);
+  if (contribution == nullptr || contribution->contribution.slot != "rail.mode" ||
+      contribution->contribution.surface != plugins::SurfaceKind::kNative) {
+    return;
+  }
+  mail_view_context_ = std::make_unique<app::PluginViewContext>(
+      std::string(plugins::kMailPluginId), std::string(plugins::kMailRailContributionId),
+      &host.Ui(), context_->settings.EditorDistDirectory().toStdString());
+  if (!host.Ui().Activate(plugins::kMailPluginId, plugins::kMailRailContributionId,
+                          *mail_view_context_)) {
+    return;
+  }
+  const auto* active = host.Ui().Find(plugins::kMailPluginId, plugins::kMailRailContributionId);
+  if (active == nullptr || active->view == nullptr) {
+    return;
+  }
+  mail_view_ = active->view;
+  while (auto* item = mail_page_layout_->takeAt(0)) {
+    if (auto* widget = item->widget()) {
+      widget->deleteLater();
+    }
+    delete item;
+  }
+  mail_page_layout_->addWidget(mail_view_);
 }
 
 void MainWindow::UpdateBackendStatus() {

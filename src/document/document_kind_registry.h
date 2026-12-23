@@ -138,7 +138,7 @@ class DocumentKindRegistry {
   auto operator=(DocumentKindRegistry&&) -> DocumentKindRegistry& = delete;
   ~DocumentKindRegistry();
 
-  // The process-wide registry, holding the seven built-in document kinds. It outlives every other
+  // The process-wide registry, holding the twelve built-in document kinds. It outlives every other
   // static object on purpose: sync threads may still resolve kinds during static destruction.
   [[nodiscard]] static auto Default() -> DocumentKindRegistry&;
 
@@ -179,9 +179,10 @@ class DocumentKindRegistry {
   std::unique_ptr<Impl> impl_;
 };
 
-// Registers the descriptors of the seven built-in document kinds (see DocumentKind): wikiPage,
-// jupyterNotebook, excalidrawCanvas, openApiSpec, projectBoard, task and meeting. Kinds already
-// present are left as they are, so it is safe to call on a registry that has some of them.
+// Registers the descriptors of the twelve built-in document kinds (see DocumentKind): wikiPage,
+// jupyterNotebook, excalidrawCanvas, openApiSpec, projectBoard, task, meeting, markdownPage,
+// calendarEvent, clientProfile, colleagueProfile and colleagueGroup. Kinds already present are
+// left as they are, so it is safe to call on a registry that has some of them.
 void RegisterBuiltInDocumentKinds(DocumentKindRegistry& registry);
 
 }  // namespace cppwiki::document

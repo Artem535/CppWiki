@@ -19,6 +19,9 @@ class QlementineStyle;
 
 namespace cppwiki::plugins {
 class PluginHost;
+class QSettingsPluginSettings;
+class QtNetworkBroker;
+class SpdlogPluginLog;
 class ThreadExecutor;
 }  // namespace cppwiki::plugins
 
@@ -28,6 +31,7 @@ class MeetingRecorder;
 
 namespace cppwiki::auth {
 class AiApiKeyStore;
+class KeychainCredentials;
 }  // namespace cppwiki::auth
 
 namespace cppwiki::storage {
@@ -58,6 +62,10 @@ class Application final {
   std::unique_ptr<sync::SyncService> document_sync_service_;
   std::unique_ptr<plugins::ThreadExecutor> plugin_executor_;
   std::unique_ptr<storage::RepositoryDocumentAccess> document_access_;
+  std::unique_ptr<plugins::QSettingsPluginSettings> plugin_settings_;
+  std::unique_ptr<plugins::QtNetworkBroker> plugin_network_;
+  std::unique_ptr<plugins::SpdlogPluginLog> plugin_log_;
+  std::unique_ptr<auth::KeychainCredentials> plugin_credentials_;
   std::unique_ptr<plugins::PluginHost> plugin_host_;
   std::shared_ptr<meeting::MeetingRecorder> meeting_recorder_;
   std::unique_ptr<auth::AiApiKeyStore> prompter_key_store_;

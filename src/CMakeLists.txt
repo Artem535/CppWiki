@@ -68,6 +68,50 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     )
 
     cppwiki_apply_common_options(cppwiki_plugins_ui)
+
+    # Shared QWebEngine host for plugin views whose UI is a React page (Mail/EWS, Calendar).
+    add_library(cppwiki_plugins_web STATIC
+            plugins/web_view.cc
+            plugins/web_view.h
+    )
+
+    target_include_directories(cppwiki_plugins_web
+            PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
+    target_link_libraries(cppwiki_plugins_web
+            PUBLIC
+            cppwiki_plugins
+            Qt6::Widgets
+            Qt6::WebChannel
+            Qt6::WebEngineWidgets
+    )
+
+    cppwiki_apply_common_options(cppwiki_plugins_web)
+endif ()
+
+# Host-side providers for the platform service facades used by connectors (settings, HTTP,
+# structured logging). Credentials live in src/auth/ with the other keychain integrations.
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_library(cppwiki_plugin_platform_services STATIC
+            plugins/platform_services.cc
+            plugins/platform_services.h
+    )
+
+    target_include_directories(cppwiki_plugin_platform_services
+            PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
+    target_link_libraries(cppwiki_plugin_platform_services
+            PUBLIC
+            cppwiki_plugins
+            Qt6::Network
+            spdlog::spdlog
+    )
+
+    cppwiki_apply_common_options(cppwiki_plugin_platform_services)
 endif ()
 
 # Document model (PageMetadata/Document, the BlockNote snapshot shape) and the document kind
@@ -87,6 +131,10 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
             document/document_plain_text.h
             document/document_validator.cc
             document/document_validator.h
+            document/calendar_entities_schema.cc
+            document/calendar_entities_schema.h
+            document/markdown_page_schema.cc
+            document/markdown_page_schema.h
             document/meeting_document_schema.cc
             document/meeting_document_schema.h
     )
@@ -138,6 +186,8 @@ qt_add_executable(cppwiki_app
         app/app_context.h
         app/application.cc
         app/application.h
+        app/plugin_view_context.cc
+        app/plugin_view_context.h
         app/editor_fallback.cc
         app/editor_fallback.h
         app/editor_fallback.html
@@ -154,6 +204,8 @@ qt_add_executable(cppwiki_app
         agent/qt_agent_transport.h
         auth/ai_api_key_store.cc
         auth/ai_api_key_store.h
+        auth/keychain_credentials.cc
+        auth/keychain_credentials.h
         auth/auth_token_bundle.h
         auth/auth_session_manager.cc
         auth/auth_session_manager.h
@@ -195,6 +247,8 @@ qt_add_executable(cppwiki_app
         gui/document_file_exchange.h
         gui/document_kind_editors.cc
         gui/document_kind_editors.h
+        gui/markdown/markdown_page_viewer.cc
+        gui/markdown/markdown_page_viewer.h
         gui/meeting/meeting_record_editor.cc
         gui/meeting/meeting_record_editor.h
         gui/unified_search_dialog.cc
@@ -282,6 +336,7 @@ target_link_libraries(cppwiki_app
         cppwiki_plugins
         cppwiki_document
         cppwiki_document_access
+        cppwiki_plugin_platform_services
 )
 
 target_sources(cppwiki_app
@@ -306,6 +361,8 @@ qt_add_resources(cppwiki_app cppwiki_icon_resources
         gui/assets/icons/rail-chat.svg
         gui/assets/icons/rail-ai-chat.svg
         gui/assets/icons/rail-code.svg
+        gui/assets/icons/rail-calendar.svg
+        gui/assets/icons/rail-mail.svg
         gui/assets/icons/document-wiki-page.svg
         gui/assets/icons/document-jupyter-notebook.svg
         gui/assets/icons/document-excalidraw-canvas.svg
@@ -776,6 +833,16 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     endif ()
 endif ()
 
+# Mail core (issue #295).
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(mail)
+endif ()
+
+# Calendar domain core (issue #283).
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(calendar)
+endif ()
+
 # Wiki full-text search provider (issue #247, S1).
 if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
     add_subdirectory(plugins/search_fts)
@@ -783,6 +850,39 @@ if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
         target_link_libraries(cppwiki_app
                 PRIVATE
                 cppwiki_plugin_search_fts
+        )
+    endif ()
+endif ()
+
+# Outline connector plugin (issue #252, S2).
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(plugins/outline_connector)
+    if (CPPWIKI_BUILD_DESKTOP_APP)
+        target_link_libraries(cppwiki_app
+                PRIVATE
+                cppwiki_plugin_outline_connector
+        )
+    endif ()
+endif ()
+
+# Local calendar view plugin (issue #283).
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(plugins/calendar)
+    if (CPPWIKI_BUILD_DESKTOP_APP)
+        target_link_libraries(cppwiki_app
+                PRIVATE
+                cppwiki_plugin_calendar
+        )
+    endif ()
+endif ()
+
+# Mail plugin core (issue #295).
+if (CPPWIKI_BUILD_DESKTOP_APP OR CPPWIKI_BUILD_TESTS)
+    add_subdirectory(plugins/mail)
+    if (CPPWIKI_BUILD_DESKTOP_APP)
+        target_link_libraries(cppwiki_app
+                PRIVATE
+                cppwiki_plugin_mail
         )
     endif ()
 endif ()

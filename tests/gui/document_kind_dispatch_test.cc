@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLayout>
 #include <QPoint>
 #include <QPushButton>
 #include <QStackedWidget>
@@ -249,6 +250,12 @@ void TestBuiltInKindsKeepTheirMenuEntriesAndIcons() {
           "a task should not be offered in the New document menu");
   Require(FindButtonByText(menu, QStringLiteral("Meeting record")) == nullptr,
           "a meeting record is created by calls, not offered in the New document menu");
+  Require(FindButtonByText(menu, QStringLiteral("Markdown page")) == nullptr,
+          "an imported markdown page is created by a connector, not offered in the menu");
+  for (const auto* text : {"Calendar event", "Client", "Colleague", "Colleague group"}) {
+    Require(FindButtonByText(menu, QString::fromUtf8(text)) == nullptr,
+            "calendar domain documents are created by the calendar plugin, not the menu");
+  }
 
   Require(gui::DocumentTreeModel::DocumentKindIconResourcePath(document::DocumentKind::kTask) ==
               QString::fromUtf8(kWikiPageIcon),
@@ -369,6 +376,15 @@ void TestEditorHostShowsTheNativeEditorOfARegisteredKind(const TestKinds& kinds)
     auto* stack = host.findChild<QStackedWidget*>();
     Require(stack != nullptr && stack->currentWidget() == web_editor,
             "the host should start on the web editor");
+
+    host.resize(640, 480);
+    host.show();
+    QCoreApplication::processEvents();
+    Require(host.layout() != nullptr && host.layout()->indexOf(stack) != -1,
+            "the editor stack should be managed by the host layout");
+    Require(stack->geometry() == host.rect(),
+            "the editor stack should fill the host instead of staying at its default 100x30");
+    host.hide();
 
     Require(host.NativeEditor(kinds.meeting) == nullptr,
             "no native editor should exist before its kind is first shown");
