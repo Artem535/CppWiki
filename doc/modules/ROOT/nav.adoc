@@ -69,6 +69,7 @@
 ** xref:roadmap/AI_Vision_Proposal_2026-07-15.adoc[AI vision proposal — tabbed workspace + AI chat]
 * Deployment
 ** xref:deployment/Server_Docker_Image.adoc[Server Docker image]
+** xref:deployment/Desktop_Production_Backend.adoc[Connect desktop to hosted backend]
 * ML LLM Delivery Pipeline
 ** xref:ml-llm-delivery-pipeline/ml-llm-delivery-pipeline-and-required-documents.adoc[Overview and required documents]
 ** xref:ml-llm-delivery-pipeline/01-prd-template.adoc[01 PRD template]

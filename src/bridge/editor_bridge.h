@@ -61,6 +61,9 @@ class QEditorBridge final : public QObject {
   // (never both, never a direct-fetch path from JS).
   void SetAiTransportConfig(bool backend_enabled, QString backend_base_url,
                             QString backend_access_token);
+  // Toggles the server-mediated AI route without touching the cached backend base URL or
+  // access token. Used when the user changes Settings > AI while already connected.
+  void SetAiBackendRoutingEnabled(bool backend_enabled);
   // Local-key fallback provider configuration (ADR-012 addendum): an OpenAI-compatible base URL
   // (or a full /chat/completions endpoint) and the model name used for direct provider calls.
   // Empty values fall back to constants::kAiDefaultBaseUrl / kAiDefaultModel.

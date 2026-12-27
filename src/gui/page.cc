@@ -167,6 +167,19 @@ void Page::SetDocumentTreeVisible(bool visible) {
   }
 }
 
+void Page::ApplySettings() {
+  if (editor_bridge_ == nullptr) {
+    return;
+  }
+  editor_bridge_->SetAiFeatureFlags(context_.settings.AiFeaturesEnabled(),
+                                    context_.settings.AiAutocompleteEnabled(),
+                                    context_.settings.AiInlineSuggestionsEnabled());
+  editor_bridge_->SetAiBackendRoutingEnabled(context_.settings.BackendEnabled() &&
+                                             context_.settings.AiUseBackend());
+  editor_bridge_->SetLocalAiProvider(context_.settings.AiBaseUrl(), context_.settings.AiModel(),
+                                     context_.settings.AiDisableThinking());
+}
+
 void Page::BuildUi() {
   // Create the QWebEngineView and QWebChannel.
   channel_ = new QWebChannel(this);
@@ -177,14 +190,15 @@ void Page::BuildUi() {
   editor_bridge_->SetRepository(context_.document_repository);
   editor_bridge_->SetSyncStateProvider(context_.document_sync_service);
 
-  // BlockNote AI wiring (ADR-010/ADR-012): the bridge decides server-mediated
-  // vs. local-key fallback based on whether a backend is configured; the
-  // settings toggles gate whether the JS side even shows AI UI at all.
+  // BlockNote AI wiring (ADR-010/ADR-012): server-mediated when a backend is enabled and backend
+  // AI routing is selected, otherwise the local-key provider. The settings toggles gate whether
+  // the JS side even shows AI UI at all.
   editor_bridge_->SetAiFeatureFlags(context_.settings.AiFeaturesEnabled(),
                                     context_.settings.AiAutocompleteEnabled(),
                                     context_.settings.AiInlineSuggestionsEnabled());
-  editor_bridge_->SetAiTransportConfig(context_.settings.BackendEnabled(),
-                                       context_.settings.BackendBaseUrl(), QString{});
+  editor_bridge_->SetAiTransportConfig(
+      context_.settings.BackendEnabled() && context_.settings.AiUseBackend(),
+      context_.settings.BackendBaseUrl(), QString{});
   editor_bridge_->SetLocalAiProvider(context_.settings.AiBaseUrl(), context_.settings.AiModel(),
                                      context_.settings.AiDisableThinking());
   auto* ai_api_key_store =
@@ -193,9 +207,9 @@ void Page::BuildUi() {
   if (context_.auth_session_manager != nullptr) {
     connect(context_.auth_session_manager, &auth::AuthSessionManager::accessTokenChanged,
             editor_bridge_, [this](const QString& access_token) {
-              editor_bridge_->SetAiTransportConfig(context_.settings.BackendEnabled(),
-                                                   context_.settings.BackendBaseUrl(),
-                                                   access_token);
+              editor_bridge_->SetAiTransportConfig(
+                  context_.settings.BackendEnabled() && context_.settings.AiUseBackend(),
+                  context_.settings.BackendBaseUrl(), access_token);
             });
   }
 

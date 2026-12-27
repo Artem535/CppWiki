@@ -346,10 +346,17 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent,
   ai_form_layout->addRow(QStringLiteral("Inline suggestions"),
                          ai_inline_suggestions_enabled_checkbox_);
 
-  // Local-key fallback (ADR-012 addendum): only relevant when no backend is
-  // configured for this profile. The provider endpoint/model live in
-  // ProgramSettings (QSettings); the key itself is read from / written to the
-  // OS keychain, never QSettings.
+  ai_use_backend_checkbox_ =
+      new QCheckBox(QStringLiteral("Route AI requests through the backend"), ai_page);
+  ai_use_backend_checkbox_->setChecked(current_settings_.AiUseBackend());
+  ai_use_backend_checkbox_->setToolTip(QStringLiteral(
+      "When a backend is enabled, send AI requests through cppwiki_server. Uncheck this to keep "
+      "using the local OpenAI-compatible provider below even while the backend is connected."));
+  ai_form_layout->addRow(QStringLiteral("AI transport"), ai_use_backend_checkbox_);
+
+  // Local-key provider (ADR-012 addendum): used when no backend is configured or when backend
+  // AI routing is unchecked. The provider endpoint/model live in ProgramSettings (QSettings);
+  // the key itself is read from / written to the OS keychain, never QSettings.
   auto* ai_base_url_label = new QLabel(QStringLiteral("AI provider URL"), ai_page);
   ai_base_url_edit_ = new oclero::qlementine::LineEdit(ai_page);
   ai_base_url_edit_->setText(current_settings_.AiBaseUrl());
@@ -374,20 +381,22 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent,
   ai_form_layout->addRow(ai_local_api_key_label, ai_local_api_key_edit_);
 
   ai_local_api_key_hint_ = new QLabel(
-      QStringLiteral("Only used when no backend is configured (Backend & Sync tab). In that "
-                     "mode, AI requests go directly from this machine to the AI provider, not "
-                     "through cppwiki_server. The provider URL must be OpenAI-compatible: a base "
-                     "URL such as https://api.openai.com/v1 or a full .../chat/completions "
-                     "endpoint. Disabling thinking sends {\"thinking\": {\"type\": "
-                     "\"disabled\"}}, which DeepSeek supports; leave it off for providers that "
-                     "reject unknown request fields."),
+      QStringLiteral("Used when no backend is configured or when backend AI routing is "
+                     "unchecked above. In that mode, AI requests go directly from this machine "
+                     "to the AI provider, not through cppwiki_server. The provider URL must be "
+                     "OpenAI-compatible: a base URL such as https://api.openai.com/v1 or a full "
+                     ".../chat/completions endpoint. Disabling thinking sends {\"thinking\": "
+                     "{\"type\": \"disabled\"}}, which DeepSeek supports; leave it off for "
+                     "providers that reject unknown request fields."),
       ai_page);
   ai_local_api_key_hint_->setWordWrap(true);
   ai_form_layout->addRow(QString{}, ai_local_api_key_hint_);
 
   const auto update_local_api_key_visibility = [this, ai_base_url_label, ai_model_label,
                                                 ai_thinking_label, ai_local_api_key_label]() {
-    const auto show_local_key = !backend_enabled_checkbox_->isChecked();
+    const auto use_backend =
+        backend_enabled_checkbox_->isChecked() && ai_use_backend_checkbox_->isChecked();
+    const auto show_local_key = !use_backend;
     QWidget* local_widgets[] = {ai_base_url_label,
                                 ai_model_label,
                                 ai_thinking_label,
@@ -403,6 +412,7 @@ SettingsDialog::SettingsDialog(const ProgramSettings& settings, QWidget* parent,
   };
   update_local_api_key_visibility();
   connect(backend_enabled_checkbox_, &QCheckBox::toggled, this, update_local_api_key_visibility);
+  connect(ai_use_backend_checkbox_, &QCheckBox::toggled, this, update_local_api_key_visibility);
 
   ai_api_key_store_ =
       std::make_unique<auth::AiApiKeyStore>(ToQString(constants::kApplicationName), this);
@@ -746,6 +756,7 @@ void SettingsDialog::ApplySettingsToWidgets(const ProgramSettings& settings) {
   demo_collaboration_user_id_edit_->setText(settings.DemoCollaborationUserId());
   sync_enabled_checkbox_->setChecked(settings.SyncEnabled());
   ai_features_enabled_checkbox_->setChecked(settings.AiFeaturesEnabled());
+  ai_use_backend_checkbox_->setChecked(settings.AiUseBackend());
   ai_autocomplete_enabled_checkbox_->setChecked(settings.AiAutocompleteEnabled());
   ai_inline_suggestions_enabled_checkbox_->setChecked(settings.AiInlineSuggestionsEnabled());
   ai_base_url_edit_->setText(settings.AiBaseUrl());
@@ -776,7 +787,7 @@ auto SettingsDialog::BuildProgramSettings() const -> ProgramSettings {
       ai_features_enabled_checkbox_->isChecked(), ai_autocomplete_enabled_checkbox_->isChecked(),
       ai_inline_suggestions_enabled_checkbox_->isChecked(), ai_base_url_edit_->text().trimmed(),
       ai_model_edit_->text().trimmed(), ai_disable_thinking_checkbox_->isChecked(),
-      selected_accent_color_key_);
+      selected_accent_color_key_, ai_use_backend_checkbox_->isChecked());
 }
 
 }  // namespace cppwiki::gui

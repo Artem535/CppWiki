@@ -112,6 +112,11 @@ inline constexpr std::string_view kSettingsAiModelKey = "ai/model";
 // Local-key request option: send {"thinking": {"type": "disabled"}} (DeepSeek
 // enables thinking mode by default; see ADR-012 local-key addendum).
 inline constexpr std::string_view kSettingsAiDisableThinkingKey = "ai/disableThinking";
+// When true (the historical default), AI requests go through cppwiki_server whenever a backend
+// is enabled; false keeps them on the local-key provider even with a backend connected. This
+// lets a deployment with backend.auth/sync enabled but backend AI not configured keep using a
+// local OpenAI-compatible provider.
+inline constexpr std::string_view kSettingsAiUseBackendKey = "ai/useBackend";
 inline constexpr std::string_view kSettingsAccentColorKey = "appearance/accentColor";
 inline constexpr std::string_view kDefaultAccentColorKey = "blue";
 

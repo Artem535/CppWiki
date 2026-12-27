@@ -2103,6 +2103,10 @@ void QEditorBridge::SetAiTransportConfig(bool backend_enabled, QString backend_b
   ai_backend_access_token_ = std::move(backend_access_token);
 }
 
+void QEditorBridge::SetAiBackendRoutingEnabled(bool backend_enabled) {
+  ai_backend_enabled_ = backend_enabled;
+}
+
 void QEditorBridge::SetLocalAiProvider(QString base_url, QString model, bool disable_thinking) {
   ai_local_base_url_ = std::move(base_url);
   ai_local_model_ = std::move(model);

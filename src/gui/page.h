@@ -52,6 +52,9 @@ class Page final : public QWidget, public IPage {
   // The sidebar's title and Settings/Trash/auth footer stay visible in every rail mode (they are
   // shared shell chrome), while the Documents tree is only shown while Documents mode is active.
   void SetDocumentTreeVisible(bool visible);
+  // Re-applies the settings that affect the embedded editor bridge immediately after the
+  // Settings dialog is accepted (AI feature flags, local provider and backend AI routing).
+  void ApplySettings();
   void ToggleEditMode();
   void SetEditModeEnabled(bool enabled);
 

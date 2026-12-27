@@ -71,6 +71,10 @@ class SettingsDialog final : public QDialog {
   oclero::qlementine::LineEdit* database_directory_edit_ = nullptr;
   QCheckBox* ai_features_enabled_checkbox_ = nullptr;
   QCheckBox* ai_autocomplete_enabled_checkbox_ = nullptr;
+  // When the backend is enabled, routes AI requests through cppwiki_server. Unchecking it keeps
+  // the local-key provider active on a backend-connected desktop (for example when the server
+  // AI backend is not configured).
+  QCheckBox* ai_use_backend_checkbox_ = nullptr;
   // Separate opt-in for inline ghost-text suggestions (issue #59); can be on
   // independent of ai_features_enabled_checkbox_.
   QCheckBox* ai_inline_suggestions_enabled_checkbox_ = nullptr;

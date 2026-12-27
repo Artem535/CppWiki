@@ -85,7 +85,7 @@ ProgramSettings::ProgramSettings(
     bool demo_collaboration_enabled, QString demo_collaboration_user_id, bool sync_enabled,
     int application_font_point_size, bool ai_features_enabled, bool ai_autocomplete_enabled,
     bool ai_inline_suggestions_enabled, QString ai_base_url, QString ai_model,
-    bool ai_disable_thinking, QString accent_color_key)
+    bool ai_disable_thinking, QString accent_color_key, bool ai_use_backend)
     : application_name_(std::move(application_name)),
       application_version_(std::move(application_version)),
       organization_name_(std::move(organization_name)),
@@ -109,7 +109,8 @@ ProgramSettings::ProgramSettings(
       ai_base_url_(std::move(ai_base_url)),
       ai_model_(std::move(ai_model)),
       ai_disable_thinking_(ai_disable_thinking),
-      accent_color_key_(std::move(accent_color_key)) {}
+      accent_color_key_(std::move(accent_color_key)),
+      ai_use_backend_(ai_use_backend) {}
 
 auto ProgramSettings::FromDefaults() -> ProgramSettings {
   const QSettings settings;
@@ -175,6 +176,8 @@ auto ProgramSettings::FromSettings(const QSettings& settings) -> ProgramSettings
                                                ToQString(constants::kAiDefaultModel));
   const auto ai_disable_thinking =
       settings.value(ToQString(constants::kSettingsAiDisableThinkingKey), false).toBool();
+  const auto ai_use_backend =
+      settings.value(ToQString(constants::kSettingsAiUseBackendKey), true).toBool();
 
   const auto accent_color_key = SettingsValueOrDefault(
       settings, constants::kSettingsAccentColorKey, ToQString(constants::kDefaultAccentColorKey));
@@ -186,7 +189,7 @@ auto ProgramSettings::FromSettings(const QSettings& settings) -> ProgramSettings
       auth_token_url, auth_client_id, auth_redirect_uri, auth_enabled, demo_collaboration_enabled,
       demo_collaboration_user_id, sync_enabled, application_font_point_size, ai_features_enabled,
       ai_autocomplete_enabled, ai_inline_suggestions_enabled, ai_base_url, ai_model,
-      ai_disable_thinking, accent_color_key);
+      ai_disable_thinking, accent_color_key, ai_use_backend);
 }
 
 void ProgramSettings::SaveToSettings(QSettings& settings) const {
@@ -216,6 +219,7 @@ void ProgramSettings::SaveToSettings(QSettings& settings) const {
   settings.setValue(ToQString(constants::kSettingsAiBaseUrlKey), ai_base_url_);
   settings.setValue(ToQString(constants::kSettingsAiModelKey), ai_model_);
   settings.setValue(ToQString(constants::kSettingsAiDisableThinkingKey), ai_disable_thinking_);
+  settings.setValue(ToQString(constants::kSettingsAiUseBackendKey), ai_use_backend_);
   settings.setValue(ToQString(constants::kSettingsAccentColorKey), accent_color_key_);
 }
 
@@ -311,6 +315,10 @@ auto ProgramSettings::AiDisableThinking() const -> bool {
   return ai_disable_thinking_;
 }
 
+auto ProgramSettings::AiUseBackend() const -> bool {
+  return ai_use_backend_;
+}
+
 auto ProgramSettings::AccentColorKey() const -> const QString& {
   return accent_color_key_;
 }
@@ -335,6 +343,7 @@ auto ProgramSettings::ToJson() const -> QJsonObject {
   json[QStringLiteral("aiBaseUrl")] = ai_base_url_;
   json[QStringLiteral("aiModel")] = ai_model_;
   json[QStringLiteral("aiDisableThinking")] = ai_disable_thinking_;
+  json[QStringLiteral("aiUseBackend")] = ai_use_backend_;
   return json;
 }
 
@@ -379,7 +388,8 @@ auto ProgramSettings::FromJson(const QJsonObject& json, const ProgramSettings& b
       JsonStringOr(json, "aiBaseUrl", base.AiBaseUrl()),
       JsonStringOr(json, "aiModel", base.AiModel()),
       JsonBoolOr(json, "aiDisableThinking", base.AiDisableThinking()),
-      JsonStringOr(json, "accentColorKey", base.AccentColorKey()));
+      JsonStringOr(json, "accentColorKey", base.AccentColorKey()),
+      JsonBoolOr(json, "aiUseBackend", base.AiUseBackend()));
 }
 
 }  // namespace cppwiki
