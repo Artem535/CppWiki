@@ -1,0 +1,131 @@
+= Connecting the Desktop App to the Hosted Backend
+
+This page describes the desktop configuration for the deployed CppWiki backend. The backend itself
+is documented in xref:deployment/Server_Docker_Image.adoc[].
+
+== Production endpoints
+
+The reference deployment runs on the `psy` host behind Caddy:
+
+[cols="1,2,3"]
+|===
+|Service |Public URL |Purpose
+
+|`cppwiki_server`
+|`https://api.cppwiki.ru`
+|Authenticated coordination API, sync bootstrap, Matrix token broker and Huddle creation.
+
+|Authentik
+|`https://auth.cppwiki.ru`
+|OIDC Authorization Code + PKCE sign-in.
+
+|Sync Gateway
+|`https://sync.cppwiki.ru`
+|Authenticated Couchbase Lite replication.
+
+|Synapse / MAS
+|`https://matrix.cppwiki.ru` / `https://mas.cppwiki.ru`
+|Matrix chat and its identity service; the desktop reaches both through `cppwiki_server`.
+|===
+
+== Desktop settings
+
+Configure the desktop in *Settings > Backend & Sync* and *Settings > Auth*:
+
+[cols="1,2"]
+|===
+|Setting |Value
+
+|Backend enabled |on
+|Backend URL |`https://api.cppwiki.ru`
+|Auth enabled |on
+|Auth URL |`https://auth.cppwiki.ru/application/o/authorize/`
+|Auth token URL |`https://auth.cppwiki.ru/application/o/token/`
+|Auth client ID |`cpp-wiki`
+|Auth redirect URI |`http://127.0.0.1:38080/auth/callback`
+|Sync enabled |on
+|===
+
+Sync Gateway URL/database/channels are not entered by hand: after sign-in the desktop calls
+`/api/v1/sync/config` with the Authentik access token and receives the replication bootstrap.
+
+The equivalent `QSettings` keys are:
+
+[source,ini]
+----
+[backend]
+baseUrl=https://api.cppwiki.ru
+enabled=true
+
+[auth]
+authorizationUrl=https://auth.cppwiki.ru/application/o/authorize/
+clientId=cpp-wiki
+enabled=true
+redirectUri=http://127.0.0.1:38080/auth/callback
+tokenUrl=https://auth.cppwiki.ru/application/o/token/
+
+[sync]
+enabled=true
+----
+
+== Build requirements
+
+Authenticated replication requires the Couchbase Lite repository:
+
+[source,bash]
+----
+scripts/bootstrap-cblite.sh linux-x86_64
+cmake --preset debug \
+  -DCPPWIKI_ENABLE_CBLITE_STORAGE=ON \
+  -DCPPWIKI_CBLITE_ROOT="$PWD/.deps/couchbase-lite/linux-x86_64"
+cmake --build --preset debug
+----
+
+A build configured with `CPPWIKI_ENABLE_CBLITE_STORAGE=OFF` (including the default `debug`
+preset) uses the filesystem repository and reports sync as unsupported. The packaged Linux,
+Windows and macOS release builds already enable Couchbase Lite.
+
+== AI transport when the backend is connected
+
+The desktop has two AI providers:
+
+* *backend AI* through `POST /api/v1/ai/chat`, available only when the server `ai` section is
+  configured; and
+* the *local provider* reading its key from the OS keychain and calling an OpenAI-compatible
+  endpoint directly from the desktop.
+
+When the backend is enabled, *Settings > AI > AI transport* controls which one is used. Leave
+*Route AI requests through the backend* checked when the server has an AI provider configured.
+Uncheck it to keep the local provider (for example, the reference production backend currently has
+`ai.enabled: false` and `CPPWIKI_AI_API_KEY` unset). The setting is persisted as `ai/useBackend`
+and defaults to on to preserve the historical server-mediated behavior.
+
+== Verification
+
+Check the public backend from any machine:
+
+[source,bash]
+----
+curl -fsS https://api.cppwiki.ru/api/v1/health
+# {"apiVersion":1,"ok":true,"result":{"service":"cppwiki-server","status":"ok"}}
+
+curl -fsS https://auth.cppwiki.ru/application/o/cpp-wiki/.well-known/openid-configuration
+----
+
+After building the Couchbase Lite-enabled desktop build, launch it with the settings above:
+
+. the status bar should report the backend as reachable;
+. click *Sign in* in the sidebar and complete the Authentik browser flow;
+. the auth card should show the signed-in user, and the sync status should move to the configured
+  state instead of `Sync: disabled` or `Sync: waiting for authenticated session`;
+. open a document to confirm the lock/presence requests succeed;
+. open the Chat rail mode and start a Huddle to confirm the Matrix token broker and Huddle
+  endpoint.
+
+Protected endpoints intentionally return `401` without a valid bearer token:
+
+[source,bash]
+----
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST \
+  https://api.cppwiki.ru/api/v1/chat/matrix-token
+----

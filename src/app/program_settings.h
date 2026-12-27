@@ -19,7 +19,7 @@ class ProgramSettings final {
                   int application_font_point_size, bool ai_features_enabled,
                   bool ai_autocomplete_enabled, bool ai_inline_suggestions_enabled,
                   QString ai_base_url, QString ai_model, bool ai_disable_thinking,
-                  QString accent_color_key);
+                  QString accent_color_key, bool ai_use_backend = true);
 
   [[nodiscard]] static auto FromDefaults() -> ProgramSettings;
   [[nodiscard]] static auto FromSettings(const QSettings& settings) -> ProgramSettings;
@@ -69,6 +69,10 @@ class ProgramSettings final {
   // providers that enable thinking by default (DeepSeek) return fast,
   // non-thinking answers.
   [[nodiscard]] auto AiDisableThinking() const -> bool;
+  // True when AI requests should go through cppwiki_server while a backend is enabled. False
+  // keeps the local-key provider active even with a backend connected (useful when the server
+  // AI backend is not configured). Meaningless while no backend is enabled.
+  [[nodiscard]] auto AiUseBackend() const -> bool;
   // Persistence key for the ADR-016 accent-color preset ("blue"/"violet"/"orange"/"green"); use
   // AccentColorFromKey() (see app/accent_color.h) to resolve it to an AccentColor.
   [[nodiscard]] auto AccentColorKey() const -> const QString&;
@@ -98,6 +102,7 @@ class ProgramSettings final {
   QString ai_model_;
   bool ai_disable_thinking_;
   QString accent_color_key_;
+  bool ai_use_backend_;
 };
 
 }  // namespace cppwiki

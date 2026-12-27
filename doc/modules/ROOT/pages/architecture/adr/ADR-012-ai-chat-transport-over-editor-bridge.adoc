@@ -327,3 +327,36 @@ the request parameter `{"thinking": {"type": "disabled"}}` (see DeepSeek "Thinki
   rejects unknown fields will get an error from that provider.
 * The server-mediated path (provider configured in `config/server.yaml`) does not read this
   desktop setting.
+
+---
+
+== Addendum (2026-12-27) — Explicit Backend AI Routing Switch
+
+=== Context
+
+Connecting the desktop to a backend enabled authenticated sync and collaboration, but also forced
+every editor AI request through `cppwiki_server` whenever `backend.enabled` was true. A deployment
+whose server AI section is not configured (the production backend currently has `ai.enabled:
+false`) therefore lost a previously working local-key provider as soon as backend connectivity
+was switched on. The local provider is also still the only option for a self-hosted OpenAI-compatible
+endpoint on a machine whose backend has no provider key.
+
+=== Decision
+
+* Add `ai/useBackend` to `ProgramSettings`, defaulted to `true` to preserve the historical
+  server-mediated behavior. AI requests use the server only when the backend is enabled and this
+  flag is true; otherwise they use the local-key provider.
+* Expose it in *Settings > AI* as the *Route AI requests through the backend* checkbox. The local
+  provider URL/model/thinking/key fields are visible when the selected route is local.
+* Re-apply the AI flags, local provider and backend route immediately when Settings is accepted,
+  instead of waiting for the next auth-token change or restart. `QEditorBridge` gains a
+  routing-only setter so toggling the route does not drop the cached backend URL or access token.
+
+=== Consequences
+
+* A production-connected desktop can keep using its local provider while sync, locks, presence,
+  Matrix chat and Huddles use the backend.
+* Server-mediated AI remains the default when both a backend and a server AI provider are
+  configured.
+* Choosing the provider is now explicit instead of being an implicit side effect of the backend
+  toggle; documentation and Settings copy describe the two routes separately.

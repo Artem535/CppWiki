@@ -63,6 +63,8 @@ auto TestDefaultSettings() -> void {
   Require(settings.AiModel() == cppwiki::ToQString(cppwiki::constants::kAiDefaultModel),
           "AI model should default to the shared default model");
   Require(!settings.AiDisableThinking(), "disabling AI thinking should be off by default");
+  Require(settings.AiUseBackend(),
+          "AI should route through the backend when one is configured by default");
 }
 
 auto TestSettingsOverrides() -> void {
@@ -110,6 +112,7 @@ auto TestSettingsOverrides() -> void {
   settings.setValue(cppwiki::ToQString(cppwiki::constants::kSettingsAiBaseUrlKey), ai_base_url);
   settings.setValue(cppwiki::ToQString(cppwiki::constants::kSettingsAiModelKey), ai_model);
   settings.setValue(cppwiki::ToQString(cppwiki::constants::kSettingsAiDisableThinkingKey), true);
+  settings.setValue(cppwiki::ToQString(cppwiki::constants::kSettingsAiUseBackendKey), false);
 
   const auto program_settings = cppwiki::ProgramSettings::FromSettings(settings);
 
@@ -145,6 +148,8 @@ auto TestSettingsOverrides() -> void {
   Require(program_settings.AiModel() == ai_model, "AI model should be read from QSettings");
   Require(program_settings.AiDisableThinking(),
           "disable-thinking flag should be read from QSettings");
+  Require(!program_settings.AiUseBackend(),
+          "backend AI routing flag should be read from QSettings");
 }
 
 auto TestSettingsRoundTrip() -> void {
@@ -174,7 +179,7 @@ auto TestSettingsRoundTrip() -> void {
       database_directory, editor_dist_directory, backend_base_url, true, auth_authorization_url,
       auth_token_url, auth_client_id, auth_redirect_uri, true, false, QString(), true, 15, true,
       true, true, QStringLiteral("http://127.0.0.1:11434/v1"), QStringLiteral("llama3.1"), true,
-      QStringLiteral("orange"));
+      QStringLiteral("orange"), false);
   program_settings.SaveToSettings(settings);
   settings.sync();
 
@@ -217,6 +222,8 @@ auto TestSettingsRoundTrip() -> void {
           "saved AI model should round-trip through QSettings");
   Require(reloaded.AiDisableThinking(),
           "saved disable-thinking flag should round-trip through QSettings");
+  Require(!reloaded.AiUseBackend(),
+          "saved backend AI routing flag should round-trip through QSettings");
 }
 
 auto TestConfiguredEditorDistDirectoryIsUsedWhenValid() -> void {
@@ -256,7 +263,7 @@ auto TestToJsonExcludesPathsAndIdentity() -> void {
       QStringLiteral("https://auth.internal/o/token/"), QStringLiteral("cppwiki-desktop"),
       QStringLiteral("http://127.0.0.1:38080/auth/callback"), true, false, QString(), true, 15,
       true, true, true, QStringLiteral("https://ai.example/v1"), QStringLiteral("my-model"), true,
-      QStringLiteral("orange"));
+      QStringLiteral("orange"), false);
 
   const auto json = settings.ToJson();
 
@@ -276,6 +283,8 @@ auto TestToJsonExcludesPathsAndIdentity() -> void {
           "exported JSON should contain the AI model");
   Require(json.value(QStringLiteral("aiDisableThinking")).toBool() == settings.AiDisableThinking(),
           "exported JSON should contain the disable-thinking flag");
+  Require(json.value(QStringLiteral("aiUseBackend")).toBool() == settings.AiUseBackend(),
+          "exported JSON should contain the backend AI routing flag");
 }
 
 // A full export/import round trip (through the same base settings, as SettingsDialog does) should
@@ -293,7 +302,7 @@ auto TestExportImportRoundTrip() -> void {
       QStringLiteral("http://127.0.0.1:38080/auth/callback"), true, true,
       QStringLiteral("demo-alice"), true, 17, true, true, true,
       QStringLiteral("https://ai.example/v1"), QStringLiteral("my-model"), true,
-      QStringLiteral("green"));
+      QStringLiteral("green"), false);
 
   const auto imported = cppwiki::ProgramSettings::FromJson(original.ToJson(), original);
 
@@ -339,6 +348,8 @@ auto TestExportImportRoundTrip() -> void {
           "AI model should round-trip through export/import");
   Require(imported.AiDisableThinking() == original.AiDisableThinking(),
           "disable-thinking flag should round-trip through export/import");
+  Require(imported.AiUseBackend() == original.AiUseBackend(),
+          "backend AI routing flag should round-trip through export/import");
 }
 
 // A partial/hand-edited import file shouldn't reset fields it doesn't mention -- each missing key
@@ -354,7 +365,7 @@ auto TestFromJsonMissingFieldsFallBackToBase() -> void {
       QStringLiteral("https://base.example/token/"), QStringLiteral("base-client"),
       QStringLiteral("http://127.0.0.1:38080/auth/callback"), true, false, QString(), true, 13,
       true, true, true, QStringLiteral("https://base.example/v1"), QStringLiteral("base-model"),
-      true, QStringLiteral("violet"));
+      true, QStringLiteral("violet"), false);
 
   const QJsonObject partial{{QStringLiteral("accentColorKey"), QStringLiteral("blue")}};
   const auto imported = cppwiki::ProgramSettings::FromJson(partial, base);
@@ -373,6 +384,9 @@ auto TestFromJsonMissingFieldsFallBackToBase() -> void {
           "AI model missing from a partial import should fall back to the base value");
   Require(imported.AiDisableThinking() == base.AiDisableThinking(),
           "disable-thinking flag missing from a partial import should fall back to the base value");
+  Require(
+      imported.AiUseBackend() == base.AiUseBackend(),
+      "backend AI routing flag missing from a partial import should fall back to the base value");
 }
 
 }  // namespace

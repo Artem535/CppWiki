@@ -466,6 +466,9 @@ void MainWindow::ShowSettingsDialog() {
   settings.sync();
 
   context_->settings = updated_settings;
+  if (current_page_ != nullptr) {
+    current_page_->ApplySettings();
+  }
   UpdateBackendStatus();
   statusBar()->showMessage(QStringLiteral("Settings saved."), 3000);
   emit settingsChanged();
